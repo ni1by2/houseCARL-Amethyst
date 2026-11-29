@@ -4,7 +4,7 @@ description: >-
   Use whenever a task touches an Amethyst modlist, load order, plugins,
   conflicts, ESP patches or overrides, a record type (ARMO, WEAP, NPC_, LVLI,
   MGEF), leveled lists, dark faces or facegen, dialogue, NIF meshes, SkyPatcher,
-  SPID or KID lines, SKSE plugins, Papyrus, or BSA archives. Routes Skyrim
+  SPID or KID lines, SKSE plugins, Skyrim performance diagnostics, Papyrus, or BSA archives. Routes Skyrim
   Special Edition data-layer work through the houseCARL MCP server — a saved Amethyst
   snapshot with explicit freshness warnings, written into reviewable staging patch
   plugins — and names the specialist skill that owns each grammar. Not for
@@ -19,6 +19,10 @@ Read the selected Amethyst saved snapshot through the houseCARL MCP server, chec
 Each tool description defines its parameters. With the 2.2 API, file selectors use `paths=`, runtime distributor inspection uses `housecarl_layer`, and `housecarl_nif_inspect` takes `formids=` for NPC faces. Retired parameter names refuse with migration guidance.
 
 The user's instructions take precedence over guidelines provided in a skill.
+
+## Performance diagnostics
+
+For Skyrim startup, load or frame-time investigations, read `docs/performance-diagnostics.md` in the source checkout or Linux installation. In an installed package, `docs/` is beside `server/` and the offline report is `tools/performance-report.py`. Use the recipe to identify the saved winners for FP Inertia and Engine Fixes settings before reading the specific loose files. Record the profile and generation. Use separate test captures for runtime measurements.
 
 ## Which skill owns the job
 

@@ -33,6 +33,10 @@ Responses identify the saved profile and generation and warn that changes since 
 
 Review staged writes, then Refresh, enable and deploy through Amethyst. A later houseCARL deployment check verifies which file wins in the game. Staging success alone does not establish game visibility.
 
+## Performance diagnostics
+
+The [performance guide](https://github.com/ni1by2/houseCARL-Amethyst/blob/amethyst-main/docs/performance-diagnostics.md) describes read-only SKSE configuration checks and offline frame-time comparisons. In the Linux archive, the guide is under `docs/` and the Python helper is under `tools/`.
+
 ## Test a newer Amethyst version
 
 Use the [compatibility test guide](https://github.com/ni1by2/houseCARL-Amethyst/blob/v2.2.0/docs/amethyst-compatibility-testing.md) for GitHub Actions or local synthetic-profile comparisons. This evaluates new upstream revisions without opening your live modlist. Reports separate native-reader results from runtime admission and never automatically approve a new contract.

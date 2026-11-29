@@ -82,6 +82,9 @@ class LinuxPackageTests(unittest.TestCase):
                 "docs/linux-install.md": b"install",
                 "docs/upstream-220-linux-integration.md": b"migration",
                 "docs/asset-walk.md": b"walk",
+                "docs/performance-diagnostics.md": b"guide",
+                "docs/performance-optimizer-LICENSE.txt": b"MIT",
+                "scripts/performance-report.py": b"report",
                 ".claude/skills/example/SKILL.md": b"skill",
                 ".claude/skills/example/references/data.jsonl": b"data",
                 ".claude/skills/example/evals/evals.json": b"exclude",
@@ -93,7 +96,6 @@ class LinuxPackageTests(unittest.TestCase):
             native_tools = self.write_native_tool_fixture(root)
             (root / "plugin/.claude-plugin").mkdir(parents=True)
             (root / "plugin/.claude-plugin/plugin.json").write_text(json.dumps({"version": "1.2.3"}))
-            (root / "scripts").mkdir()
             (root / "scripts/install-linux.py").write_bytes((scripts / "install-linux.py").read_bytes())
             archive = root / "out/package.tar.gz"
             package_linux.build(root, archive, native_tools)
@@ -113,6 +115,9 @@ class LinuxPackageTests(unittest.TestCase):
                 self.assertIn("server/amethyst_filegraph_schema10_rules19.abi3.so", names)
                 self.assertIn("claude/skills/example/references/data.jsonl", names)
                 self.assertIn("codex/skills/housecarl/SKILL.md", names)
+                self.assertIn("docs/performance-diagnostics.md", names)
+                self.assertIn("docs/performance-optimizer-LICENSE.txt", names)
+                self.assertIn("tools/performance-report.py", names)
                 self.assertNotIn("claude/skills/example/evals/evals.json", names)
                 self.assertNotIn("claude/skills/example/_CORPUS_STATUS.md", names)
                 self.assertIn("tools/sources/Caprica-" + json.loads((native_tools / "native-tools.lock.json").read_text())["tools"]["caprica"]["commit"] + ".tar.gz", names)

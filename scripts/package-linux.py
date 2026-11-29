@@ -144,6 +144,9 @@ def build(repo: Path, output: Path, native_tools: Path) -> None:
         "docs/linux-install.md": repo / "docs/linux-install.md",
         "docs/upstream-220-linux-integration.md": repo / "docs/upstream-220-linux-integration.md",
         "docs/asset-walk.md": repo / "docs/asset-walk.md",
+        "docs/performance-diagnostics.md": repo / "docs/performance-diagnostics.md",
+        "docs/performance-optimizer-LICENSE.txt": repo / "docs/performance-optimizer-LICENSE.txt",
+        "tools/performance-report.py": repo / "scripts/performance-report.py",
     }
     plugin = json.loads((repo / "plugin/.claude-plugin/plugin.json").read_text(encoding="utf-8"))
     version = plugin.get("version")
