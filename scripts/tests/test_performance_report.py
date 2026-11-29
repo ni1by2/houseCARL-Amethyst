@@ -65,3 +65,13 @@ class PerformanceReportTests(unittest.TestCase):
         result = self.report("skse", "--engine-fixes-custom", custom)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNone(json.loads(result.stdout)["engine_fixes_alpha_test"]["effective_in_supplied_files"])
+
+    def test_fp_inertia_preserves_and_validates_quoted_values(self):
+        for value, status in (('"true"', "on"), ('"true', "unrecognized")):
+            with self.subTest(value=value):
+                ini = self.fixture("FPInertia.ini", f"[General]\nbDebugLogging={value}\n")
+                result = self.report("skse", "--fp-inertia", ini)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                report = json.loads(result.stdout)["fp_inertia_debug_logging"]
+                self.assertEqual(report["status"], status)
+                self.assertEqual(report["entries"], [{"line": 2, "value": value}])

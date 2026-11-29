@@ -82,11 +82,14 @@ def inertia_debug(path):
     for number, line in enumerate(contents.splitlines(), 1):
         match = re.match(r'^\s*bDebugLogging\s*=\s*([^;#]*)', line, re.IGNORECASE)
         if match:
-            values.append({"line": number, "value": match[1].strip().strip('"')})
+            values.append({"line": number, "value": match[1].strip()})
     result = {"file": str(path), "entries": values}
     if len(values) != 1:
         return dict(result, status="ambiguous" if values else "missing")
-    value = values[0]["value"].lower()
+    value = values[0]["value"]
+    if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+        value = value[1:-1]
+    value = value.lower()
     status = {"1": "on", "true": "on", "yes": "on", "on": "on",
               "0": "off", "false": "off", "no": "off", "off": "off"}.get(value, "unrecognized")
     return dict(result, status=status)
