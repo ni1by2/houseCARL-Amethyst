@@ -1,0 +1,1 @@
+- Added a Linux performance recipe for read-only SKSE settings checks and a bundled offline report for comparing frame-time captures. It shows run-to-run spread, p99 frame time and hitches alongside average FPS.

@@ -64,6 +64,10 @@ A write resolves the record's load-order winner and overrides it into the patch.
 
 New patches and managed assets go through Amethyst's transaction workflow and remain in staging until deployed. Refresh and deploy them in Amethyst, then use houseCARL's deployment check to confirm which file wins in the game.
 
+## Performance diagnostics
+
+Use the [Linux performance recipe](docs/performance-diagnostics.md) to identify winning SKSE settings, set up a repeatable benchmark and compare raw frame times offline. The helper is bundled in the Linux archive under `tools/`.
+
 ## How it works
 
 houseCARL runs as one MCP process over stdio. Amethyst supplies a saved profile snapshot and filegraph. Each response that depends on them identifies the profile and generation it used, since changes made after Amethyst's last refresh may be missing. Mutagen parses records from its lazy binary overlay as needed. houseCARL does not hold plugin file handles between calls.
