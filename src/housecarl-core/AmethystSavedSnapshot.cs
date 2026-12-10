@@ -72,7 +72,7 @@ public sealed class AmethystSavedSnapshot
     readonly Dictionary<string, LinuxFileIdentity> _readSources = new(StringComparer.Ordinal);
     /// <summary>New result artifacts created during this call, removable if final validation refuses.</summary>
     readonly Dictionary<string, byte[]?> _artifacts = new(StringComparer.Ordinal);
-    readonly Dictionary<string, LinuxFileIdentity> _newExternalArtifacts = new(StringComparer.Ordinal);
+    readonly Dictionary<string, (LinuxFileIdentity Directory, LinuxFileIdentity File)> _newExternalArtifacts = new(StringComparer.Ordinal);
     /// <summary>Canonical source roots, used to refuse escaping links and root changes during a call.</summary>
     readonly Dictionary<string, string> _roots = new(StringComparer.Ordinal);
     /// <summary>Directory listings that participated in effective INI and VFS state selection.</summary>
@@ -1088,29 +1088,59 @@ public sealed class AmethystSavedSnapshot
         var parent = Path.GetDirectoryName(full)!;
         ValidateExternalDestination(full);
         using var directory = LinuxAnchoredFileSystem.OpenAbsoluteDirectory(parent);
-        if (LinuxFileIdentity.Canonical(parent) != parent ||
-            LinuxAnchoredFileSystem.Identity(directory) != LinuxFileIdentity.Of(parent))
-            throw new IOException("external export directory changed while opening it");
+        var directoryStamp = LinuxAnchoredFileSystem.Identity(directory);
+        RequireExternalDirectory(parent, directoryStamp);
         var leaf = Path.GetFileName(full);
         var temporary = $".housecarl-export-{Guid.NewGuid():N}.tmp";
         using var staged = LinuxAnchoredFileSystem.OpenFileAt(directory, temporary, write: true, createNew: true);
+        bool published = false;
         try
         {
             using (var stream = LinuxAnchoredFileSystem.Stream(staged, FileAccess.Write)) stream.Write(bytes);
             var stamp = LinuxAnchoredFileSystem.Identity(staged);
+            RequireExternalDirectory(parent, directoryStamp);
             LinuxAnchoredFileSystem.Rename(directory, temporary, directory, leaf, noReplace: true);
-            _newExternalArtifacts[full] = stamp;
+            published = true;
+            try
+            {
+                RequireExternalDirectory(parent, directoryStamp);
+                using var current = LinuxAnchoredFileSystem.OpenFileAt(directory, leaf);
+                if (LinuxAnchoredFileSystem.Identity(current) != stamp)
+                    throw new IOException($"export changed immediately after publication: '{full}'");
+            }
+            catch
+            {
+                RemoveExternalFile(directory, full, stamp);
+                throw;
+            }
+            _newExternalArtifacts[full] = (directoryStamp, stamp);
         }
-        catch
+        finally
         {
-            LinuxAnchoredFileSystem.Unlink(directory, temporary);
-            throw;
+            if (!published) LinuxAnchoredFileSystem.Unlink(directory, temporary);
         }
     }
 
-    static void RemoveNewExternalArtifact(string path, LinuxFileIdentity stamp)
+    static bool SameNode(LinuxFileIdentity a, LinuxFileIdentity b)
+        => (a.DeviceMajor, a.DeviceMinor, a.Inode) == (b.DeviceMajor, b.DeviceMinor, b.Inode);
+
+    static void RequireExternalDirectory(string path, LinuxFileIdentity stamp)
+    {
+        using var directory = LinuxAnchoredFileSystem.OpenAbsoluteDirectory(path);
+        if (!SameNode(stamp, LinuxAnchoredFileSystem.Identity(directory)))
+            throw new IOException($"external export directory changed during the call: '{path}'");
+    }
+
+    static void RemoveNewExternalArtifact(string path, (LinuxFileIdentity Directory, LinuxFileIdentity File) stamp)
     {
         using var directory = LinuxAnchoredFileSystem.OpenAbsoluteDirectory(Path.GetDirectoryName(path)!);
+        if (!SameNode(stamp.Directory, LinuxAnchoredFileSystem.Identity(directory)))
+            throw new IOException($"external export directory changed; contents preserved: '{path}'");
+        RemoveExternalFile(directory, path, stamp.File);
+    }
+
+    static void RemoveExternalFile(Microsoft.Win32.SafeHandles.SafeFileHandle directory, string path, LinuxFileIdentity stamp)
+    {
         var leaf = Path.GetFileName(path);
         using var current = LinuxAnchoredFileSystem.TryOpenFileAt(directory, leaf);
         if (current.IsInvalid) return;

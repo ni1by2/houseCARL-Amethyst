@@ -151,7 +151,7 @@ internal sealed class TextureCopyReader(AssetResolver.AssetView view, TextureAsk
             for (int i = 0; i < reads.Count; i++)
             {
                 var r = reads[i];
-                if (r.Hash is not null || r.Header is null || r.Header.Bytes > TextureDecode.MaxSourceBytes || r.Source.LooseFilePath is not { } file) continue;
+                if (r.Hash is not null || r.Header is null || r.Source.LooseFilePath is not { } file) continue;
                 if (!reads.Where((o, j) => j != i && o.Header?.Bytes == r.Header.Bytes).Any()) continue;
                 try { reads[i] = r with { Hash = HashFile(file) }; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
