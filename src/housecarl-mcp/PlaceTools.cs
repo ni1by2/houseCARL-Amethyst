@@ -445,6 +445,10 @@ static class PlaceWire
     internal static string WinnerLine(PlaceResult r, string? modFolder, bool freshFolder)
     {
         var folder = modFolder ?? (freshFolder ? "(the new folder)" : "(the patch folder)");
+        if (AmethystSnapshotContext.Current is not null)
+            return r.CurrentWinner is { } winner
+                ? $"saved filegraph winner: {winner}; check the winner again after Refresh and Deploy"
+                : "the saved filegraph has no winner for this path";
         if (r.CurrentWinner is null)
             return $"nothing else provides this path — once '{folder}' is enabled, the placed copy wins";
         if (r.WinnerIsDestination)
@@ -457,7 +461,7 @@ static class PlaceWire
                  + (r.FolderState == ModFolderState.Enabled
                      ? $"and '{folder}' is enabled, so the placed copy wins once MO2 picks up the new file ({WriteSentences.MoRefresh})"
                      : $"so once '{folder}' is enabled the placed copy wins");
-        if (r.FolderState == ModFolderState.Unlisted)
+        if (freshFolder || r.FolderState == ModFolderState.Unlisted)
             return $"currently wins the VFS: {r.CurrentWinner} — a folder MO2 has not seen registers at the highest priority, so '{folder}' out-ranks it once enabled";
         return r.SortNeed switch
         {
