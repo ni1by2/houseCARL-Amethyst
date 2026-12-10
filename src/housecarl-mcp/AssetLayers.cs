@@ -1136,21 +1136,12 @@ internal sealed partial class AssetLayers
                           IReadOnlyList<NifSetOp> ops, string? sourceProvider, string? patchName, string? into,
                           bool inPlace, bool acknowledge)
     {
-        PlacementResolution place;
-        try { place = view.ResolveForPlacement(rel); }
-        catch (ArgumentException ex) { return NifSetResult.Fail($"invalid path — {ex.Message}", profileName: profileName); }
-
-        var providers = place.Sources.Select(s => new NifProvider(s.ProviderName, KindLabel(s.Kind))).ToList();
-        // An ABSENT over a build that did not fully read may merely be unscanned; nif_inspect hedges its own per mesh.
-        string HedgedAbsent(string absent)
-            => place.ReadIncomplete ? absent + " " + WriteSentences.PlaceSourceScanIncomplete : absent;
-
         // An into= folder resolves before the pick: its refusal comes first, and its own copy is what the edit builds on. Resolving it cuts nothing.
         OutputLocations.RiderFolder? intoFolder = null;
         if (!string.IsNullOrWhiteSpace(into))
         {
             try { intoFolder = _output.ResolvePatchModFolder(patchName, into, NifEditStem, NifEditNaming); }
-            catch (InvalidOperationException ex) { return NifSetResult.Fail(ex.Message, providers, profileName); }
+            catch (InvalidOperationException ex) { return NifSetResult.Fail(ex.Message, profileName: profileName); }
         }
 
         var intoName = intoFolder is { } f ? OutputLocations.FolderNameOf(f.ModFolder) : null;
@@ -1170,9 +1161,26 @@ internal sealed partial class AssetLayers
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
-                return NifSetResult.Fail($"could not read the staged copy: {ex.Message}. Nothing was written.", providers, profileName);
+                return NifSetResult.Fail($"could not read the staged copy: {ex.Message}. Nothing was written.", profileName: profileName);
             }
         }
+        PlacementResolution place;
+        try
+        {
+            place = stagedSource?.LooseFilePath is { } stagedPath
+                ? view.ResolveForStagedPlacement(rel, stagedPath)
+                : view.ResolveForPlacement(rel);
+        }
+        catch (ArgumentException ex) { return NifSetResult.Fail($"invalid path — {ex.Message}", profileName: profileName); }
+
+        if (stagedSource?.LooseFilePath is { } selectedPath)
+            stagedSource = place.Sources.FirstOrDefault(p => p.Kind == AssetKind.Loose &&
+                string.Equals(p.LooseFilePath, selectedPath, StringComparison.Ordinal)) ?? stagedSource;
+
+        var providers = place.Sources.Select(s => new NifProvider(s.ProviderName, KindLabel(s.Kind))).ToList();
+        string HedgedAbsent(string absent)
+            => place.ReadIncomplete ? absent + " " + WriteSentences.PlaceSourceScanIncomplete : absent;
+
         // Whether a copy is the into= folder's own, however it was picked.
         bool IsIntoCopy(PlacementSource s) => intoName is not null && (saved is null
             ? AssetSourceSelection.NameMatches(s, intoName)

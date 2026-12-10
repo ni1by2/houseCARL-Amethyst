@@ -123,6 +123,12 @@ public static class BsaTools
         try { archive = Path.GetFullPath(archive.Trim().Trim('"')); }
         catch (Exception ex) { return ToolAnswer.Refusal($"error: '{archive}' is not a usable path ({ex.Message})."); }
         if (!File.Exists(archive)) return ToolAnswer.Refusal($"error: no such file: '{archive}'.");
+        var saved = AmethystSnapshotContext.Current;
+        if (saved is not null)
+        {
+            archive = LinuxFileIdentity.Canonical(archive);
+            saved.RetainExactFile(archive, LinuxFileIdentity.Of(archive));
+        }
         if (Keep(under, out var selectors, out var notes) is { } bad) return ToolAnswer.Refusal(bad);
         // Matched before any folder is cut, so an empty match refuses with nothing written.
         var matched = new StringBuilder();
@@ -207,8 +213,16 @@ public static class BsaTools
                     var link = new FileInfo(item.destination).LinkTarget;
                     if (link is null && !Path.Exists(item.destination))
                         pending.Add(item);
-                    else if (link is not null || !AtomicFile.HoldsFileBytes(item.destination, item.staged))
+                    else if (link is not null || !File.Exists(item.destination))
                         conflicts.Add(item.destination);
+                    else
+                    {
+                        var stamp = LinuxFileIdentity.Of(item.destination);
+                        if (AtomicFile.HoldsFileBytes(item.destination, item.staged))
+                            saved!.RetainExactFile(item.destination, stamp);
+                        else
+                            conflicts.Add(item.destination);
+                    }
                 }
                 if (conflicts.Count > 0)
                 {

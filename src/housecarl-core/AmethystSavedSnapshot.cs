@@ -72,6 +72,7 @@ public sealed class AmethystSavedSnapshot
     readonly Dictionary<string, LinuxFileIdentity> _readSources = new(StringComparer.Ordinal);
     /// <summary>New result artifacts created during this call, removable if final validation refuses.</summary>
     readonly Dictionary<string, byte[]?> _artifacts = new(StringComparer.Ordinal);
+    readonly Dictionary<string, LinuxFileIdentity> _newExternalArtifacts = new(StringComparer.Ordinal);
     /// <summary>Canonical source roots, used to refuse escaping links and root changes during a call.</summary>
     readonly Dictionary<string, string> _roots = new(StringComparer.Ordinal);
     /// <summary>Directory listings that participated in effective INI and VFS state selection.</summary>
@@ -693,7 +694,9 @@ public sealed class AmethystSavedSnapshot
     /// <summary>Read exact sources for one Data-relative asset. Saved root winners overlay normal winners; loose wins over archive.</summary>
     /// <param name="relative">Validated Bethesda Data-relative path.</param>
     /// <returns>Recorded winners first within each namespace; additional saved copies never choose the winner.</returns>
-    public IReadOnlyList<PlacementSource> ResolveAssets(string relative)
+    public IReadOnlyList<PlacementSource> ResolveAssets(string relative) => ResolveAssets(relative, null);
+
+    internal IReadOnlyList<PlacementSource> ResolveAssets(string relative, string? stagedLoosePath)
     {
         var rel = AssetResolver.ValidateRelPath(relative).Replace('\\', '/');
         var destination = "Data/" + rel;
@@ -707,7 +710,7 @@ public sealed class AmethystSavedSnapshot
                 if (winner == 0) continue;
                 foreach (var candidate in candidates.Where(c => c.Namespace == ns && EngineArchiveActive(c)).OrderByDescending(c => c.Id == winner))
                 {
-                    var path = SourcePath(candidate);
+                    var path = SourcePath(candidate, stagedLoosePath);
                     result.Add(candidate.Kind == 3
                         ? new(Path.GetFileName(path), AssetKind.Bsa, null, path, candidate.LegacyRel.Replace('/', '\\'), OwningMod: candidate.Mod)
                         : new(candidate.ModKey == "[overwrite]" ? "overwrite" : candidate.Mod, AssetKind.Loose, path, null, rel.Replace('/', '\\')));
@@ -878,7 +881,7 @@ public sealed class AmethystSavedSnapshot
                 && Path.GetExtension(c.Destination).ToLowerInvariant() is ".esp" or ".esm" or ".esl")
             .GroupBy(c => (c.Mod, c.Source)).Select(g => g.First())
             .OrderBy(c => Path.GetFileName(c.Destination), StringComparer.OrdinalIgnoreCase)
-            .ThenBy(c => c.Source, StringComparer.Ordinal).Select(SourcePath).ToArray();
+            .ThenBy(c => c.Source, StringComparer.Ordinal).Select(candidate => SourcePath(candidate)).ToArray();
     }
 
     /// <summary>Locate an inactive source from the saved inventory, without rescanning staging priorities.</summary>
@@ -892,7 +895,7 @@ public sealed class AmethystSavedSnapshot
     }
 
     /// <summary>Validate a candidate's exact source and catalog stamps, then retain its identity for final revalidation.</summary>
-    string SourcePath(Candidate candidate)
+    string SourcePath(Candidate candidate, string? stagedLoosePath = null)
     {
         var root = candidate.ModKey switch { "[overwrite]" => OverwriteDir, "[root_folder]" => RootFolderDir, _ => Path.Combine(ModsDir, candidate.Mod) };
         var path = Path.Combine(root, candidate.Source);
@@ -900,7 +903,9 @@ public sealed class AmethystSavedSnapshot
         var actual = LinuxFileIdentity.Canonical(path);
         if (!actual.StartsWith(canonicalRoot + "/", StringComparison.Ordinal)) throw new InvalidOperationException($"saved source escapes its provider root: '{path}'");
         var stamp = LinuxFileIdentity.Of(path);
-        if ((long)stamp.Size != candidate.Size || stamp.MtimeNs != candidate.MtimeNs)
+        bool selectedStagedCopy = candidate.Kind != 3 && string.Equals(path, stagedLoosePath, StringComparison.Ordinal)
+            && actual == path && _readSources.TryGetValue(path, out var readStamp) && readStamp == stamp;
+        if (!selectedStagedCopy && ((long)stamp.Size != candidate.Size || stamp.MtimeNs != candidate.MtimeNs))
             throw new InvalidOperationException($"Amethyst saved source changed: '{path}'; refresh the selected profile before reading");
         RememberSource(path, stamp);
         return path;
@@ -1064,10 +1069,64 @@ public sealed class AmethystSavedSnapshot
         if (LinuxFileIdentity.Canonical(path) != path)
             throw new InvalidOperationException($"staged asset passes through a symlink: '{path}'");
         var bytes = File.ReadAllBytes(path);
-        if (LinuxFileIdentity.Of(path) != stamp)
-            throw new InvalidOperationException($"staged asset changed during the call: '{path}'; retry");
-        RememberSource(path, stamp);
+        RetainExactFile(path, stamp);
         return bytes;
+    }
+
+    /// <summary>Keep the identity of a file compared or read in place as an input to this call.</summary>
+    public void RetainExactFile(string path, LinuxFileIdentity stamp)
+    {
+        if (LinuxFileIdentity.Canonical(path) != path || LinuxFileIdentity.Of(path) != stamp)
+            throw new InvalidOperationException($"source changed or passes through a symlink: '{path}'; retry");
+        RememberSource(path, stamp);
+    }
+
+    /// <summary>Write a new export into an existing external directory through a no-follow directory handle.</summary>
+    public void PublishNewExternalArtifact(string path, byte[] bytes)
+    {
+        var full = Path.GetFullPath(path);
+        var parent = Path.GetDirectoryName(full)!;
+        ValidateExternalDestination(full);
+        using var directory = LinuxAnchoredFileSystem.OpenAbsoluteDirectory(parent);
+        if (LinuxFileIdentity.Canonical(parent) != parent ||
+            LinuxAnchoredFileSystem.Identity(directory) != LinuxFileIdentity.Of(parent))
+            throw new IOException("external export directory changed while opening it");
+        var leaf = Path.GetFileName(full);
+        var temporary = $".housecarl-export-{Guid.NewGuid():N}.tmp";
+        using var staged = LinuxAnchoredFileSystem.OpenFileAt(directory, temporary, write: true, createNew: true);
+        try
+        {
+            using (var stream = LinuxAnchoredFileSystem.Stream(staged, FileAccess.Write)) stream.Write(bytes);
+            var stamp = LinuxAnchoredFileSystem.Identity(staged);
+            LinuxAnchoredFileSystem.Rename(directory, temporary, directory, leaf, noReplace: true);
+            _newExternalArtifacts[full] = stamp;
+        }
+        catch
+        {
+            LinuxAnchoredFileSystem.Unlink(directory, temporary);
+            throw;
+        }
+    }
+
+    static void RemoveNewExternalArtifact(string path, LinuxFileIdentity stamp)
+    {
+        using var directory = LinuxAnchoredFileSystem.OpenAbsoluteDirectory(Path.GetDirectoryName(path)!);
+        var leaf = Path.GetFileName(path);
+        using var current = LinuxAnchoredFileSystem.TryOpenFileAt(directory, leaf);
+        if (current.IsInvalid) return;
+        if (LinuxAnchoredFileSystem.Identity(current) != stamp)
+            throw new IOException($"export changed during the call and was preserved: '{path}'");
+
+        // Move aside and verify what the rename actually selected before deleting it.
+        var temporary = $".housecarl-export-{Guid.NewGuid():N}.cleanup";
+        LinuxAnchoredFileSystem.Rename(directory, leaf, directory, temporary, noReplace: true);
+        using var selected = LinuxAnchoredFileSystem.OpenFileAt(directory, temporary);
+        if (LinuxAnchoredFileSystem.Identity(selected) != stamp)
+        {
+            LinuxAnchoredFileSystem.Rename(directory, temporary, directory, leaf, noReplace: true);
+            throw new IOException($"export changed during cleanup and was preserved: '{path}'");
+        }
+        LinuxAnchoredFileSystem.Unlink(directory, temporary);
     }
 
     /// <summary>Capture an exact direct-child listing for user metadata that participates in a read result.</summary>
@@ -1170,6 +1229,10 @@ public sealed class AmethystSavedSnapshot
         foreach (var (path, previous) in _artifacts)
             try { if (previous is null) File.Delete(path); else AtomicFile.WriteAllBytes(path, previous); }
             catch (Exception ex) { failures.Add(ex); }
+        foreach (var (path, stamp) in _newExternalArtifacts)
+            try { RemoveNewExternalArtifact(path, stamp); }
+            catch (Exception ex) { failures.Add(ex); }
+        _newExternalArtifacts.Clear();
         if (failures.Count > 0) throw new AggregateException("Could not roll back all artifacts from the failed read", failures);
         _artifacts.Clear();
     }

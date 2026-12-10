@@ -29,7 +29,13 @@ internal sealed class ArchiveReader(Action? opened = null)
     }
 
     /// <summary>One entry's bytes; null when the archive does not hold it; THROWS when the archive cannot be read.</summary>
-    internal byte[]? ReadEntry(string archivePath, string entryPath) => Find(archivePath, entryPath)?.GetBytes();
+    internal byte[]? ReadEntry(string archivePath, string entryPath, long maxBytes = long.MaxValue)
+    {
+        var entry = Find(archivePath, entryPath);
+        if (entry is null) return null;
+        if (entry.Size > maxBytes) throw new IOException($"entry exceeds the {maxBytes:N0}-byte read limit");
+        return entry.GetBytes();
+    }
 
     /// <summary>Does the archive hold the entry? THROWS when the archive cannot be read.</summary>
     internal bool HasEntry(string archivePath, string entryPath) => Find(archivePath, entryPath) is not null;

@@ -232,3 +232,5 @@ refused without `images`; nothing else changes when `images` is absent, and unde
 ### Amethyst PNG exports
 
 In saved-snapshot mode, set `project.images` to an existing absolute directory outside managed game, mod, profile and staging paths. Use an empty directory for each export. The tool publishes new PNGs and reports a per-file error if a name already exists. Symlinked destination directories are refused. The output describes the saved snapshot selected for the call.
+
+Pixel reads also cap the input at 256 MiB and the largest mip's estimated decoding workspace at 512 MiB. The DDS header can still be inspected for a loose file that exceeds the pixel budget. Oversized archive entries are refused before extraction.

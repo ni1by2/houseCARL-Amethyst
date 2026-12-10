@@ -165,7 +165,7 @@ internal sealed class TextureImages
     }
 
     /// <summary>A copy whose pixels the read decodes: a DDS with no decode refusal.</summary>
-    static bool Drawable(TextureHeader? h) => h is { HeaderKind: not null } && HousecarlCore.TextureDecode.Refusal(h) is null;
+    static bool Drawable(TextureHeader? h) => h is { HeaderKind: not null } && HousecarlCore.TextureDecode.HeaderRefusal(h) is null;
 
     /// <summary>How a copy of <paramref name="fw"/>x<paramref name="fh"/> shown at <paramref name="w"/>x<paramref name="h"/>
     /// is scaled, exactly.</summary>
@@ -256,8 +256,7 @@ internal sealed class TextureImages
                     var parent = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetDirectoryName(file)!);
                     if (AmethystSnapshotFilter.NearestExistingExternalRoot(parent, saved) != parent)
                         throw new IOException("project.images must be an existing external directory in Amethyst mode");
-                    HousecarlCore.AtomicFile.WriteNewBytes(file, png);
-                    saved.RegisterArtifact(file, null);
+                    saved.PublishNewExternalArtifact(file, png);
                 }
                 else
                 {

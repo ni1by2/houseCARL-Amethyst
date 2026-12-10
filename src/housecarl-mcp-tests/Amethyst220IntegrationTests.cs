@@ -32,6 +32,51 @@ public sealed class Amethyst220IntegrationTests
     }
 
     [Fact]
+    public void ReeditingAnActiveOwnedMeshKeepsTheSavedWinnerAndUsesTheStagedBytes()
+    {
+        using var fixture = new AmethystWireFixture();
+        const string mesh = "meshes/hcactive.nif";
+        fixture.World.AddSavedFile("Beta", mesh, NifSetMeshes.Guard());
+        var mod = Path.Combine(fixture.World.Library, "mods", "Beta");
+        File.WriteAllText(Path.Combine(mod, "meta.ini"), "[houseCARL]\ngenerated=true\n");
+        var path = BethesdaPath.Under(mod, mesh);
+        var first = fixture.Server.Call(ToolNames.NifSet, JsonSerializer.Serialize(new
+        {
+            paths = new[] { mesh }, op = "rename_shape", target = "GuardShape", new_name = "EditedGuard",
+            into = "Beta", confirm_amethyst_redeploy = true, confirm_live_deployment_change = true
+        }));
+        Assert.False(first.IsError, first.Text);
+        var second = fixture.Server.Call(ToolNames.NifSet, JsonSerializer.Serialize(new
+        {
+            paths = new[] { mesh }, op = "set_scale", target = "EditedGuard", scale = "2",
+            into = "Beta", confirm_amethyst_redeploy = true, confirm_live_deployment_change = true
+        }));
+        Assert.False(second.IsError, second.Text);
+        Assert.Equal(2f, NifSetMeshes.ShapeOf(File.ReadAllBytes(path), "EditedGuard")!.Scale);
+    }
+
+    [Fact]
+    public void CleanupOnlyRemovesTheImagePublishedByThisSnapshot()
+    {
+        using var world = new AmethystSnapshotWorld();
+        var snapshot = AmethystSavedSnapshot.Capture(world.Manifest);
+        var folder = Directory.CreateTempSubdirectory("hc-png-cleanup-").FullName;
+        try
+        {
+            var replaced = Path.Combine(folder, "replaced.png");
+            var untouched = Path.Combine(folder, "untouched.png");
+            snapshot.PublishNewExternalArtifact(replaced, [1, 2, 3]);
+            snapshot.PublishNewExternalArtifact(untouched, [1, 2, 3]);
+            File.Move(replaced, replaced + ".old");
+            File.WriteAllText(replaced, "external replacement");
+            Assert.Throws<AggregateException>(snapshot.RemoveFailedArtifacts);
+            Assert.Equal("external replacement", File.ReadAllText(replaced));
+            Assert.False(File.Exists(untouched));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    [Fact]
     public void TexturePngExportRefusesProtectedFoldersAndLeavesAnExistingImageAlone()
     {
         using var fixture = new AmethystWireFixture();
