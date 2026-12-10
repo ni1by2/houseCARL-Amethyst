@@ -100,16 +100,16 @@ public static class PluginTextEncoding
     /// <summary>The read parameters for opening one plugin, in this call's game language with its string tables from
     /// their winning MO2 layer (<see cref="InstanceText.FoldersFor"/>); per plugin, because the lane it resolves to is
     /// recorded against that plugin's name as its strings are decoded. <paramref name="dataDir"/> is the game Data a
-    /// caller outside any order build redirects to.</summary>
-    public static BinaryReadParameters ReadFor(string pluginPath, string? dataDir = null)
+    /// caller outside any order build redirects to; <paramref name="fileLane"/> false records the lane nowhere.</summary>
+    public static BinaryReadParameters ReadFor(string pluginPath, string? dataDir = null, bool fileLane = true)
     {
         var text = GameLanguage.Current;   // once per open, so one open never mixes two order builds
-        var sink = SinkFor(pluginPath, text.Language);
+        var sink = fileLane ? SinkFor(pluginPath, text.Language) : new LaneSink();
         var strings = new StringsReadParameters
         {
             // A plugin's lane is its own bytes'; the provider decodes a plain plugin's own text and a localized one's
-            // tables, which count toward it only in English, so an English write stays the bytes it always was.
-            EncodingProvider = new LanguageProvider(text.Language == Language.English || !IsLocalized(pluginPath, sink) ? sink : null),
+            // tables, whose English ones alone count, and only in English, so an English write stays the bytes it always was.
+            EncodingProvider = new LanguageProvider(text.Language == Language.English || !IsLocalized(pluginPath, sink) ? sink : null, text.Language),
             NonTranslatedEncodingOverride = new Utf8First(Legacy(text.Language).Decoder, sink),
         };
         if (text.FoldersFor(pluginPath, dataDir) is { } folders)
@@ -162,7 +162,7 @@ public static class PluginTextEncoding
     /// <summary>A lane record's key: the language it was read in, since a plugin's lane depends on it, and the filename.</summary>
     static string LaneKey(string pluginNameOrPath, Language language) => $"{language}|{Path.GetFileName(pluginNameOrPath)}";
 
-    /// <summary>The encodings a write of ONE plugin's own text embeds (in place, or compacted to a copy): the lane the
+    /// <summary>The encodings an in-place write of ONE plugin's own text embeds: the lane the
     /// read of that file resolved to, so text the write did not change comes back byte-identical.</summary>
     public static EncodingBundle WriteInPlace(string sourcePath)
         => InPlaceIsUtf8(sourcePath) ? Utf8Bundle : LegacyBundle;
@@ -181,10 +181,6 @@ public static class PluginTextEncoding
     /// read as UTF-8, or a copy decoded UTF-8 text into it.</summary>
     public static bool NewFileIsUtf8(IModGetter mod)
         => LaneOf(mod.ModKey.FileName.String) == PluginTextLane.Utf8 || CarriesUtf8.TryGetValue(mod, out _);
-
-    /// <summary>Whether a merge goes out UTF-8: a donor's text was decoded into it as UTF-8, or the game's language has no
-    /// code page, where a merged file is UTF-8 as xEdit's is.</summary>
-    public static bool MergedIsUtf8(IModGetter merged) => NoCodePage || CarriesUtf8.TryGetValue(merged, out _);
 
     /// <summary>The mods a copy decoded UTF-8 text into, the provenance half of the new-file encoding.</summary>
     static readonly ConditionalWeakTable<IModGetter, object> CarriesUtf8 = new();
@@ -282,14 +278,12 @@ public static class PluginTextEncoding
             _utf8 ? PluginTextLane.Utf8 : _legacy ? PluginTextLane.Legacy : PluginTextLane.AsciiOnly;
     }
 
-    /// <summary>UTF-8 over whatever Mutagen would have chosen for the language — the encoding a LOCALIZED plugin's <c>.STRINGS</c> tables are read with; language selection is untouched.</summary>
-    sealed class LanguageProvider : IMutagenEncodingProvider
+    /// <summary>UTF-8 over whatever Mutagen would have chosen for the language — the encoding a LOCALIZED plugin's <c>.STRINGS</c> tables are read with; language selection is untouched.
+    /// Records only the game language's tables, into the sink <see cref="ReadFor"/> passes (none for a localized plugin outside English); load-order-resolver.md says the rule.</summary>
+    sealed class LanguageProvider(LaneSink? sink, Language game) : IMutagenEncodingProvider
     {
-        readonly LaneSink? _sink;
-        internal LanguageProvider(LaneSink? sink) => _sink = sink;
-
         public IMutagenEncoding GetEncoding(GameRelease release, Language language)
-            => new Utf8First(Legacy(language).Decoder, _sink);
+            => new Utf8First(Legacy(language).Decoder, language == game ? sink : null);
     }
 
     /// <summary>Decode as UTF-8 when the bytes ARE UTF-8, otherwise as the language's fallback, recording which lane
@@ -322,8 +316,8 @@ public static class PluginTextEncoding
         public int GetBytes(ReadOnlySpan<char> chars, Span<byte> bytes) => throw Unsupported();
 
         static NotSupportedException Unsupported() =>
-            new("read encoding; a write picks its encoding per file: WriteEngine.WriteInPlace (in place, or a compacted copy) "
-              + "embeds PluginTextEncoding.WriteInPlace, and WritePatch and WriteMerged pick theirs in WriteEngine.SerializeNew");
+            new("read encoding; a write picks its encoding per file: WriteEngine.WriteInPlace "
+              + "embeds PluginTextEncoding.WriteInPlace, and WritePatch picks its own in WriteEngine.SerializeNew");
 
         static bool HasNonAscii(ReadOnlySpan<byte> bytes)
         {
