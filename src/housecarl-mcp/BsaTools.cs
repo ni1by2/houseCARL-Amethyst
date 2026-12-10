@@ -185,10 +185,19 @@ public static class BsaTools
                         var rel = Path.GetRelativePath(scratch!, staged);
                         var destination = BethesdaPath.Under(target, rel);
                         AmethystStagingWrite.RegisterOutputPath(destination);
-                        return (staged, destination, "asset");
+                        return (staged, destination, "new_extracted_asset");
                     }).ToArray();
                 if (artifacts.Length == 0) return ToolAnswer.Served("archive contains no matching files; nothing was extracted.");
-                AmethystStagingWrite.PublishActiveArtifactGroup(artifacts);
+                var pending = artifacts.Where(item =>
+                {
+                    if (!Path.Exists(item.destination)) return true;
+                    if (File.Exists(item.destination) &&
+                        File.ReadAllBytes(item.staged).AsSpan().SequenceEqual(File.ReadAllBytes(item.destination)))
+                        return false;
+                    throw new IOException($"'{item.destination}' already exists with different contents; extract into another folder");
+                }).ToArray();
+                if (pending.Length == 0) return ToolAnswer.Served("All matching files are already present byte-identical; nothing was extracted.");
+                AmethystStagingWrite.PublishActiveArtifactGroup(pending);
             }
 
             var sb = new StringBuilder();

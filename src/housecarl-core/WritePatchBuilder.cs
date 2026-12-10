@@ -1594,6 +1594,10 @@ public static class WritePatchBuilder
             if (b is LocalizedTargetUnsupportedException lt) return lt.Message;
             // And the same for a value the target's encoding cannot spell; the exception's message is the whole sentence.
             if (b is UnspellableTextException ut) return ut.Message;
+            // And for a light patch this write would take past its window, whose message carries the rebuild.
+            if (b is LightWindowExceededException lw) return lw.Message;
+            // And for a written file Mutagen's full read could not open, which was never committed.
+            if (b is UnreadableStageException us) return us.Message;
         }
         var body = lead + WriteEngine.Describe(ex) + UnopenableMasterClause(ex, session);
         if (trailer.Length == 0) return body;
@@ -1923,6 +1927,7 @@ public static class WritePatchBuilder
 
         // Serialize through the single WritePatch chokepoint with an EMPTY known-master set → zero masters.
         try { WriteEngine.WritePatch(mod, Array.Empty<ISkyrimModGetter>(), outPath, isFaction: null); }
+        catch (UnreadableStageException ex) { return CreatePluginOutcome.Fail(ex.Message); }   // and this one
         catch (Exception ex)
             { return CreatePluginOutcome.Fail($"writing the plugin failed (serialize or commit; nothing left on disk): {WriteEngine.Describe(ex)}"); }
 
