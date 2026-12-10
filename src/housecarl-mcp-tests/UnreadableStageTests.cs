@@ -148,6 +148,7 @@ public sealed class UnreadableStageTests : IDisposable
     [Fact]
     public void AStagedCopyHeldAtTheCheckSaysRerunNotUnreadable()
     {
+        if (!OperatingSystem.IsWindows()) return; // Windows sharing violations
         var o = WithStageHeld(() => Create("HcUsHeld", null, Rec("Keyword", "HcUsHeldKw")));
         Assert.False(o.Success);
         Assert.StartsWith(Held, o.Error);
@@ -157,6 +158,7 @@ public sealed class UnreadableStageTests : IDisposable
     [Fact]
     public void AStagedCopyHeldAtTheCheckOfANewPluginSaysRerun()
     {
+        if (!OperatingSystem.IsWindows()) return; // Windows sharing violations
         var o = WithStageHeld(() => _svc.CreatePlugin("HcUsHeldPlugin"));
         Assert.False(o.Success);
         Assert.StartsWith(Held, o.Error);

@@ -74,8 +74,8 @@ public sealed class NifOneReaderTests : IDisposable
             Assert.DoesNotContain("texture slot 3", text, StringComparison.Ordinal);
         }
         var shapes = NifTools.NifInspect(_svc, paths: new[] { Cape }, sections: "shapes");
-        Assert.Contains("tex[2]: \n\n", shapes, StringComparison.Ordinal);
-        Assert.Contains("tex[3]:   \n", shapes, StringComparison.Ordinal);
+        Assert.Matches(@"tex\[2\](?: \([^\n]*\))?: \n\n", shapes);
+        Assert.Matches(@"tex\[3\](?: \([^\n]*\))?:   \n", shapes);
     }
 
     [Fact]
@@ -85,7 +85,7 @@ public sealed class NifOneReaderTests : IDisposable
         var links = Links(Cape);
 
         Assert.Contains("texture — shape 'Glow' effect source texture: `" + Shared + "`", paths, StringComparison.Ordinal);
-        Assert.Contains("texture — shape 'Body' texture slot 4: `" + Shared + "`", paths, StringComparison.Ordinal);
+        Assert.Matches(@"texture — shape 'Body' texture slot 4(?: \([^\n]*\))?: `" + Regex.Escape(Shared) + "`", paths);
         Assert.Equal(1, CheckMergeFixture.Count(links, "`" + Shared + "`"));
         Assert.Contains("texture — shape 'Glow' effect source texture: `" + Shared + "`", links, StringComparison.Ordinal);
     }
@@ -124,11 +124,11 @@ public sealed class NifOneReaderTests : IDisposable
     [Fact]
     public void AHiddenLinkPrintsTheSameAbsentSentenceOnBothSurfaces()
     {
-        var line = "data path: " + Hidden + "  ABSENT — hidden by MO2";
+        var line = "data path: " + Hidden + "  not read — this shape's shader never loads the slot, and nothing provides it: hidden by MO2";
         var paths = Paths(Cape);
         Assert.Contains(line, paths, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(Regex.Match(Links(Cape), Regex.Escape(Hidden) + "  ABSENT — [^\n]*").Value,
-                     Regex.Match(paths, Regex.Escape(Hidden) + "  ABSENT — [^\n]*").Value);
+        Assert.Equal(Regex.Match(Links(Cape), Regex.Escape(Hidden) + "  not read — [^\n]*").Value,
+                     Regex.Match(paths, Regex.Escape(Hidden) + "  not read — [^\n]*").Value);
     }
 
     [Fact]

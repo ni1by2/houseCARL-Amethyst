@@ -32,7 +32,7 @@ public static class NifTools
          "unknown blocks (named, never dropped), and the shape names. sections= adds detail. Data values only: " +
          "geometry and visual content are not read.\n\n" +
          "Use it for 'what shapes / bones / textures / partitions / alpha does this mesh have', 'does it glow / use " +
-         "soft lighting / subsurface skin / env-mapping', a facegen mesh's baked shape names and tint path, a " +
+         "soft or rim lighting / env-mapping', a facegen mesh's baked shape names and tint path, a " +
          "skeleton's bone names, or a dark-face mesh's flags, alpha and partitions. " + ToolNames.AssetStatus +
          " says which mod's copy wins; sections=paths names the winner of each file the mesh names.\n\n" +
          "Select — paths= | under= | provider= | formids=; one is required, and they compose.\n" +
@@ -71,7 +71,8 @@ public static class NifTools
                      "'Meshes\\actors\\character\\facegendata\\facegeom\\<defining master>\\00<6 hex>.nif' (Mutagen's spelling) is " +
                      "derived and read like any other path. 'XXXXXX:Plugin.esp', or the runtime form the game or " +
                      "console prints ('FE012800', '0501A51A'). The mesh is the one every FaceGen tool names: a " +
-                     "Traits-templated NPC reads its template root's head, and an NPC with no FaceGen pair is an " +
+                     "Traits-templated NPC reads its template root's head, an NPC a SkyPatcher visual-style line " +
+                     "draws from another NPC reads that NPC's (the line on its face line), and an NPC with no FaceGen pair is an " +
                      "error row per reason (a leveled template's pairless member or broken chain entry beside the " +
                      "other members' heads); a malformed FormID is one error row. The folder is the plugin that defines that NPC, never " +
                      "the conflict winner. Only the head mesh is read: the face tint is a texture, counted in a note " +
@@ -81,21 +82,26 @@ public static class NifTools
                      "'paths', 'shader', 'strings', 'nodes', 'bones', or 'all'; comma-, space- or JSON-array-separated " +
                      "(e.g. [\"shapes\",\"shader\"]). Per shape unless noted: 'shapes' the shape name, the NiAVObject " +
                      "flags (hex, decoded by deviation from the type's documented default plus the 0x80000 bit) and " +
-                     "scale, with that shape's partitions, alpha, texture-set paths and bones inline; 'partitions' " +
+                     "scale, with that shape's partitions, alpha, texture-set paths and bone count inline, and a " +
+                     "'shared:' line naming each alpha, shader, texture-set or BSDismember skin-instance block other shapes link " +
+                     "too (a " + ToolNames.NifSet + " edit to it changes them all); 'partitions' " +
                      "the BSDismember partitions (decoded to SBP_* names); 'alpha' the alpha property (blend / test / " +
-                     "threshold); 'paths' one line per site, in the line " + ToolNames.AssetStatus +
+                     "threshold), with '(shared with ...)' naming the other shapes on a shared block; 'paths' one line per site, in the line " + ToolNames.AssetStatus +
                      " links=true prints (which lists each file once, at its first site): each texture-set slot " +
-                     "holding a non-blank string (with its name where the shader determines it), each effect-shader " +
+                     "holding a non-blank string (with the slot's label on a Skyrim-layout shader: its name where the " +
+                     "shader reads it, 'unsettled' where no source settles whether it does, 'not read' where it never " +
+                     "loads it), each effect-shader " +
                      "texture, and the root node's own HDT-SMP physics XML and BODYTRI strings (not a child node's, " +
                      "a behaviour graph or a sky-shader texture; the first two are in 'strings'), under each " +
-                     "the Data path it names with the load order's winner or ABSENT (with the reason when MO2 hides the " +
-                     "copy), or, when it names none, why; the links are read from the copy read, and each standing is the " +
+                     "the Data path it names with the load order's winner, ABSENT (with the reason when MO2 hides the " +
+                     "copy), or, at a 'not read' slot nothing provides, 'not read' rather than ABSENT, or, when it names " +
+                     "none, why. " + AssetWire.FaceTintLinkWords + " The links are read from the copy read, and each standing is the " +
                      "load order's; " +
-                     "'shader' the shader property (block type, the shader type such as SkinTint / FaceTint / " +
+                     "'shader' the shader property (block type, '(shared with ...)' as for alpha, the shader type such as SkinTint / FaceTint / " +
                      "HairTint / EnvironmentMap / Parallax, the SLSF1+SLSF2 flags by name, and on a Skyrim-layout " +
                      "shader the lighting values: emissive colour and multiple, glossiness, specular strength and " +
                      "colour, alpha; anything not reported is named with its reason, either the library does not " +
-                     "read it for that block type or the mesh has another game's layout); 'bones' the bone list; " +
+                     "read it for that block type or the mesh has another game's layout); 'bones' the bone names; " +
                      "'nodes' the node tree per mesh, with the same flag decode; 'strings' the header string table " +
                      "per mesh. There is no 'textures' section: texture-set paths are under 'shapes' and 'paths'. " +
                      "Applies to every mesh in the call; unrecognized tokens are reported. Empty = the summary.")]
@@ -121,12 +127,13 @@ public static class NifTools
             string? format = null,
         [Description("Optional. Character ceiling on the whole response: the mesh whose block would cross it is not " +
                      "written, and the read result (the window under limit=) is written whole to a file in the " +
-                     "server's results directory, which the response names. Detail sections cut against what the " +
-                     "response has left. 0 = the server default (~40k).")]
+                     "server's results directory, which the response names. A mesh is shown whole or not at all; in " +
+                     "text, one too wide for the response even alone is replaced by a notice naming the max_chars " +
+                     "that shows it (format=json names no number: its rows stop before it). 0 = the server default (~40k).")]
             int max_chars = 0,
         [Description("Optional. Write the complete result to this absolute .jsonl path (line 1 = manifest, then one row " +
                      "per mesh, the format=json rows) and render only the manifest inline. It covers the whole " +
-                     "selection: limit= does not narrow it. Re-enter it via paths=[\"@<path>\"]; its identity column is 'path'.")]
+                     "selection: limit= does not narrow it. Re-enter it via paths=[\"@<path>\"]; its identity column is 'path'. In row_schema a key without '?' is on every row, and 'key?' is on only some rows." + ToFileText.Replaces)]
             string? to_file = null,
         [Description("Retired: renamed paths=, the one name for a list of file paths on every file tool. A call passing this is refused.")]
             JsonElement? mesh_paths = null,
@@ -227,24 +234,23 @@ public static class NifTools
     [McpServerTool(Name = ToolNames.NifSet, Title = "Write a whitelisted data value into a Skyrim mesh (.nif)"),
      Description(
          "Write one whitelisted data value into a Skyrim SE mesh (.nif), beneath NifSkope, and verify it before " +
-         "anything lands. The write counterpart to " + ToolNames.NifInspect + ", which reads the values this edits; " +
-         "the facegen head-mesh repairs are its main use. To make a different existing copy win instead of editing " +
+         "anything lands. The write counterpart to " + ToolNames.NifInspect + ", which reads the values this edits. " +
+         "To make a different existing copy win instead of editing " +
          "one, use " + ToolNames.Place + ".\n\n" +
-         "It resolves the paths= mesh through Mod Organizer 2's VFS to the winning copy, or to the copy source_provider= " +
-         "names, applies the op, and checks that only the block and value the op targets changed, that a reload reads the new " +
-         "value, and that the block census and SE stream are intact. A failed check writes nothing and says why. A " +
+         "It edits source_provider='s copy, else into='s own, else " +
+         "the VFS winner, then checks that the edit changed only the op's blocks/header (sharers: see op=), that a reload reads the new " +
+         "value, and that the census and SE stream are intact. The save can change other blocks too: the answer names " +
+         "each; an empty, unreadable or dangling root list is refused. A failed check writes nothing and says why. A " +
          "passed check proves the value landed, not that the face or armour renders right: geometry, .dds pixels " +
-         "and the render stay unseen, so report the render as unverified until it is checked in game.\n\n" +
+         "and the render stay unseen, so report the render unverified until checked in game.\n\n" +
          "By default the verified mesh is written at the same path into a new houseCARL MO2 mod folder, originals " +
          "untouched; a BSA-packed source becomes a loose override. A new folder registers at MO2's highest " +
-         "priority, so enabling it makes the edit win; an into= folder's priority is already fixed, so sort it " +
-         "above a loose winner in another mod. Neither folder beats a winner in MO2's overwrite folder, which no mod " +
+         "priority, so enabling it makes the edit win; an into= folder's response says, from its standing in MO2's list (unlisted ones register highest), whether it must still be enabled or sorted above a loose winner. Neither folder beats a winner in MO2's overwrite folder, which no mod " +
          "out-ranks. in_place=true instead overwrites the chosen loose copy (the winner, or the copy " +
-         "source_provider= names) where it sits, with no backup; editing a shadowed copy leaves the game loading " +
-         "the winner. Data " +
+         "source_provider= names) where it sits, with no backup; an edited shadowed copy still loses. Data " +
          "values only: never geometry, vertices or .dds pixels.\n\n" +
          "Select — paths= (the one mesh) x target= (what inside it the op edits).\n" +
-         "Source — source_provider= (empty = the VFS winner).\n" +
+         "Source — source_provider= (empty = winner, or into='s own copy).\n" +
          "Act — op= names the write; its operands are new_name=, flags=, scale=, body_part_id= [+ partition_index=], " +
          "alpha_flags= / alpha_threshold=, path= [+ texture_slot=] (set_path with no slot is the header-string " +
          "form), and shader_value= + value=.\n" +
@@ -261,16 +267,23 @@ public static class NifTools
                      "skin slots 0/1); with no texture_slot it swaps the header string target= names (the .bgsm " +
                      "material, .tri / BODYTRI and physics-xml references sections=strings lists). " +
                      "set_shader_value: a shader lighting value (shader_value + value), the plastic-looking armour or " +
-                     "over-bright glow fix; not the NiAlphaProperty, which is set_alpha. An op that does not apply to " +
+                     "over-bright glow fix; not the NiAlphaProperty, which is set_alpha. set_alpha, set_partition, " +
+                     "set_shader_value and set_path with a slot edit a block the shape links, and other shapes can link " +
+                     "the same block: each of them changes too, as in NifSkope, and the answer names each (" +
+                     ToolNames.NifInspect + " sections=shapes lists a shape's shared blocks). An op that does not apply to " +
                      "what target= names, such as set_partition on a shape with no BSDismember skin instance, is " +
-                     "refused with nothing written.")]
+                     "refused with nothing written. A value the target already reads is refused as already there, with " +
+                     "nothing written; the refusal names the copy read, except set_path's header-string form, which " +
+                     "names none.")]
             string op,
         [Description("What the op edits, as " + ToolNames.NifInspect + " shows it. For most ops the name of a " +
                      "shape or node; for a rename the old name; for set_path without texture_slot the header string " +
                      "to replace, exactly as sections=strings prints it (case-sensitive). A target the mesh does not " +
                      "carry is refused with nothing written. A shape or node name more than one block answers to is " +
                      "refused as ambiguous rather than written to the first match; several blocks referencing the " +
-                     "same header string all move together. Two kinds of header string cannot be swapped: a shape's " +
+                     "same header string all move together. A path the mesh already holds merges the two strings: " +
+                     "every reference to target moves onto it and target leaves the table, so sections=strings then " +
+                     "lists one entry fewer, renumbered. Two kinds of header string cannot be swapped: a shape's " +
                      "or node's name (use rename_shape or rename_node, which refuse a name already in use), and the " +
                      "key an extra-data block is looked up by (swapping it would hide the block; pass the block's " +
                      "value instead).")]
@@ -290,29 +303,34 @@ public static class NifTools
         [Description("set_path: the BSShaderTextureSet slot index (0 diffuse, 1 normal, 6 tint/skin/detail, ...), " +
                      "the binary index " + ToolNames.NifInspect + " prints. NifSkope numbers the same slot one " +
                      "higher (binary 6 is its slot 7). The '(Name)' a read prints beside a slot is derived from the " +
-                     "shader type and SLSF flags, not the index (slot 2 may be glow, skin subsurface or soft " +
+                     "shader type and SLSF flags, not the index (slot 2 may be glow, soft lighting or rim " +
                      "lighting), so pass the number, never the name. On a head shape slot 6 is the per-NPC FaceTint " +
                      ".dds and slots 0/1 are the base skin diffuse and normal. Omit to swap the header string " +
                      "target= names instead.")] string texture_slot = "",
         [Description("set_path: the new path: a Data-relative texture (e.g. " +
                      "'textures\\...\\facetint\\Mod.esp\\00000ABC.dds') with texture_slot, or the replacement header " +
-                     "string (a .bgsm material, a .tri, a physics xml) without it. Slot 6 needs rewriting when an ESL " +
-                     "compaction, a merge that renumbers the FormID, or a copy onto a different FormKey leaves the " +
-                     "baked FaceTint path at the old id, and the face renders grey even after the files are renamed; " +
-                     "FaceGenEslify and similar tools rename the files and leave this step to NifSkope. A " +
-                     "same-FormID, same-defining-master placement needs no edit here. Slots 0/1: a head mesh " +
+                     "string (a .bgsm material, a .tri, a physics xml) without it. A head's slot 6 is tidiness, not a face " +
+                     "fix: the game builds the tint path from the face's key (the defining master's folder and the " +
+                     "local id; a Traits-templated NPC's template root, or the NPC a SkyPatcher visual-style line " +
+                     "draws it from) and loads that .dds, not this " +
+                     "string, so after a renumber or a copy onto another FormKey rename or place both the head .nif and " +
+                     "the .dds at the new key; rewriting " +
+                     "slot 6 only keeps the mesh consistent for NifSkope and Outfit Studio. Slots 0/1: a head mesh " +
                      "hardcoding the vanilla skin under a per-race body framework is the face-versus-body mismatch, " +
                      "not the dark-face bug; NPC Facegen Patcher rewrites a whole mod's meshes faster. Causes and " +
                      "repairs by class: " + ReadSentences.FaceGenDocUrl + ".")] string path = "",
         [Description("set_shader_value: which lighting value — 'glossiness', 'specular_strength', 'specular_color', 'emissive_color', 'emissive_multiple', or 'alpha'.")] string shader_value = "",
         [Description("set_shader_value: the new value: one number for a scalar ('30'), or three comma-separated components for a colour ('1,0.5,0.25'). Colours and alpha are conventionally 0-1, not 0-255; a value outside that is written as asked, with a warning.")] string value = "",
         [Description("Optional. Edit a specific provider's copy instead of the VFS winner: " +
-                     ProviderNameSentence + "; a copy the game is not loading is stated on the default lane and " +
-                     "refused by in_place. Empty = the winner.")]
+                     ProviderNameSentence + "; a copy the game is not loading is stated on the default lane, and " +
+                     "in_place refuses one the active order as read does not hold (an unticked mod, an archive no " +
+                     "plugin loads, an enabled mod's folder that would not list), unless the value is already there (see op=). Empty = the winner, or the " +
+                     "into= folder's own copy when it holds this mesh; '" + AssetSourceChoice.WinnerToken + "' starts " +
+                     "again from the winner.")]
             string source_provider = "",
         [Description("Optional. Base name for the new mod folder the edited mesh is written into (default 'houseCARL_NifEdit'); auto-suffixed if taken. Refused with into=; ignored with in_place=true.")]
             string patch = "",
-        [Description("Optional. Write into an existing houseCARL-owned mod folder instead of a fresh one. Not with in_place.")]
+        [Description("Optional. Write into an existing houseCARL-owned mod folder instead of a fresh one. When it already holds this mesh, its copy is the one edited; another copy source_provider= names replaces it instead, and the answer says so unless the bytes were the same. Not with in_place.")]
             string into = "",
         [Description("Optional, default false. Overwrite the chosen loose copy (the winner, or the copy source_provider= names) where it sits instead of writing a new folder, with no backup; editing a shadowed copy leaves the game loading the winner. Needs acknowledge=true on the first in-place edit of a mesh. Omit to write a new override and leave the original untouched.")]
             bool in_place = false,
@@ -326,7 +344,7 @@ public static class NifTools
             bool confirm_live_deployment_change = false) => Guard.Tool(ToolNames.NifSet, call =>
     {
         if (svc.ConfigPromptOrNull() is { } prompt) return ToolAnswer.Refusal(prompt);
-        // in_place= ignores patch=, so with it the conflict is into= beside in_place=, which the service refuses before any work.
+        // With in_place= the service refuses into= first and names patch= in what to drop with it.
         if (!in_place && LaneSentences.PatchIntoFolderRefusal(patch, into, "edited mesh") is { } patchInto)
             return ToolAnswer.Refusal("error: " + patchInto);
         if (mesh_path is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) })
@@ -461,7 +479,7 @@ static class NifWire
                     sb.Append("\n[!] unrecognized section(s) ignored: ").Append(string.Join(", ", unknownSections))
                       .Append("  (").Append(NifTools.KnownSectionsHint).Append(")\n");
             },
-            // The mesh's sections cut against the ROOM LEFT, not against max_chars, or the mesh lands past the ceiling.
+            // The mesh is the unit: written whole, then laid or taken back out whole by the batch.
             (sb, r, room) => AppendMesh(sb, r, want, room, readIncomplete, rootIncomplete, discoveryIncomplete),
             out shown, reserve), cap);
     }
@@ -650,7 +668,7 @@ static class NifWire
     static void AppendTexture(StringBuilder sb, NifTexture t)
     {
         sb.Append("    tex[").Append(t.Slot).Append(']');
-        if (t.SlotName is not null) sb.Append(" (").Append(t.SlotName).Append(')');
+        if (t.Use is { } use) sb.Append(" (").Append(use.Label).Append(')');
         sb.Append(": ").Append(t.Path).Append('\n');
     }
 
@@ -809,10 +827,6 @@ static class NifWire
         return sb.Append(']').ToString();
     }
 
-    /// <summary>The one-line list's cut notice, spelled once so its length can be charged before the list renders.</summary>
-    static string Clamped(int remaining, int cap) =>
-        " … [" + remaining + " more omitted at max_chars=" + cap + "; raise max_chars to see all]";
-
     /// <summary>The set bit positions of a 32-bit flags word, comma-joined (e.g. "1,2,3,26"), or "none".</summary>
     static string BitList(uint f)
     {
@@ -821,7 +835,8 @@ static class NifWire
         return bits.Count == 0 ? "none" : string.Join(",", bits);
     }
 
-    /// <summary>Append a label and its comma-joined items as one line, cut with an explicit notice at the cap.</summary>
+    static string Clamped(int remaining, int cap) => $" … [{remaining} more omitted at max_chars={cap}]";
+
     static void AppendClampedList(StringBuilder sb, string label, IEnumerable<string> items, RenderCap cap)
     {
         var list = items.ToList();
@@ -851,9 +866,9 @@ static class NifWire
 
 }
 
-/// <summary>Renders <see cref="NifSetResult"/>: the resolution, then exactly one of the in-place consent prompt
-/// (carried verbatim), a named refusal with nothing written, or the verified-write success with the before and after
-/// and where the file landed. A default-lane success never claims the edit is already winning on disk.</summary>
+/// <summary>Renders <see cref="NifSetResult"/>: the resolution, then exactly one of a named refusal with nothing
+/// written, the in-place consent prompt (the verified report the write would land, then the prompt verbatim), or the
+/// verified-write success with the same report and where the file landed. A default-lane success never claims the edit is already winning on disk.</summary>
 static class NifSetWire
 {
     public static string Render(NifSetResult d)
@@ -861,13 +876,6 @@ static class NifSetWire
         var sb = new StringBuilder();
         sb.Append("nif set — ").Append(d.RelPath.Length > 0 ? d.RelPath : "(mesh)")
           .Append("  (profile '").Append(d.ProfileName.Length > 0 ? d.ProfileName : "(unconfigured)").Append("')\n");
-
-        // in-place first-touch consent: a required confirmation returned verbatim, not an error.
-        if (d.State == NifSetState.Consent)
-        {
-            sb.Append('\n').Append(d.AckPrompt).Append('\n');
-            return sb.ToString().TrimEnd('\n');
-        }
 
         // refusal — nothing written, unless a write landed and failed its size check.
         if (d.State == NifSetState.Refused)
@@ -879,65 +887,98 @@ static class NifSetWire
             return sb.ToString().TrimEnd('\n');
         }
 
-        // success.
-        if (d.Edited is not null) sb.Append("  edited copy: ").Append(d.Edited.Text).Append('\n');
-        if (d.Edited?.Provenance is { } prov) sb.Append("  [!] ").Append(prov).Append(".\n");
+        // The verified report: the in-place consent prompt and the write render it alike, so the prompt names what the write will.
+        // The prompt has written nothing, so its report is worded as what the acknowledged call would write.
+        bool ask = d.State == NifSetState.Consent;
+        if (ask) sb.Append("  ").Append(NothingWrittenYet).Append('\n');
+        if (d.Edited is not null)
+            sb.Append("  edited copy: ").Append(d.Edited.Text)
+              .Append(d.FolderCopy == NifFolderCopy.Edited ? " — the into= folder's own copy, so this edit builds on it" : "").Append('\n');
+        // The folder's own copy was not named as a source, so the off-order provenance line would misstate why it was read.
+        if (d.FolderCopy != NifFolderCopy.Edited && d.Edited?.Provenance is { } prov) sb.Append("  [!] ").Append(prov).Append(".\n");
         AppendProviders(sb, d.Providers);
-        if (d.Ambiguous)
-            sb.Append("  note: more than one source provides this mesh — the winner above was edited (loose beats BSA). Pass source_provider= to edit another copy.\n");
+        // The note holds only when the winner is the copy edited.
+        if (d.Ambiguous && d.EditedIsWinner)
+            sb.Append("  note: more than one source provides this mesh — the winner above ")
+              .Append(ask ? "is the copy the acknowledged call edits" : "was edited")
+              .Append(" (loose beats BSA). Pass source_provider= to edit another copy.\n");
 
-        sb.Append("\n  applied + VERIFIED (two gates: only the op's block/header changed; reload re-reads the value; census intact):\n");
-        var report = d.Report!;   // Written carries a report
+        var report = d.Report!;   // Consent and Written carry a report
+        sb.Append(ask ? "\n  built + VERIFIED in memory" : "\n  applied + VERIFIED")
+          .Append(" (two gates: only the op's block(s)").Append(report.HeaderChanged ? " and the header" : "").Append(ask ? " change with the edit" : " changed by the edit")
+          .Append(report.Ops.Any(o => o.Shared.Count > 0) ? (ask ? ", and other shapes link that block, so they change with it" : ", and other shapes link that block, so they changed with it") : "")
+          .Append("; reload re-reads the value; census intact):\n");
         foreach (var o in report.Ops)
+        {
             sb.Append("    ").Append(o.Op).Append(" on '").Append(o.Target).Append("': ").Append(o.Before).Append("  ->  ").Append(o.After).Append('\n');
+            foreach (var b in o.Shared)
+                sb.Append(ask ? "      also changes: " : "      also changed: ").Append(b.ShapesText()).Append(" (they share this ").Append(b.BlockType)
+                  .Append(ask ? ", so each will read " : ", so each now reads ").Append(o.After).Append(")\n");
+        }
         sb.Append("  verification: ")
-          .Append(report.HeaderChanged ? "header string table" : "no header change")
+          .Append(report.HeaderChanged ? "string table rebuilt, new string read back" : "no header change")
           .Append(report.ChangedBlocks.Count > 0 ? $" + block(s) [{string.Join(", ", report.ChangedBlocks)}]" : " + 0 blocks")
           .Append("; net size vs source ").Append(report.SizeDelta >= 0 ? "+" : "").Append(report.SizeDelta)
-          .Append(" byte(s) (includes nifly's canonical re-serialization, not just the edit)\n");
+          .Append(" byte(s) (the whole file: the edit, the save's own changes and its rebuilt header)\n");
+        if (report.SaveChanges.Count > 0)
+        {
+            sb.Append(ask
+                ? "  " + SaveChangesHeading + " (NiflySharp's save does this with or without the edit; the acknowledged call writes it as listed):\n"
+                : "  the save also changed (NiflySharp's save does this with or without the edit; written as listed):\n");
+            foreach (var c in report.SaveChanges) sb.Append("    ").Append(c).Append('\n');
+        }
 
-        // lane outcome
-        if (d.InPlace)
+        // lane outcome; the consent prompt (in place only) has written nothing, so it has none.
+        if (d.InPlace && d.State == NifSetState.Written)
         {
             sb.Append("\n  IN-PLACE: overwrote ").Append(d.InPlacePath).Append(" (your original — no houseCARL backup).");
             sb.Append(d.EditedIsWinner
                 ? " The edit is live where the file already wins the VFS.\n"
                 : " NOTE: you edited a copy that another provider currently SHADOWS (you passed source_provider=), so this is not the winning copy in game until that changes.\n");
         }
-        else
+        else if (d.State == NifSetState.Written && AmethystSnapshotContext.Current is not null)
+        {
+            sb.Append('\n').Append(ManagerPresentation.NewModFolder(d.OutputModFolder!));
+            if (d.FolderCopy == NifFolderCopy.Replaced) sb.Append("  replaced: ").Append(WriteSentences.Twins.FileReplacedOwnFolder).Append('\n');
+        }
+        else if (!d.InPlace && d.State == NifSetState.Written)
         {
             // An into= call did not create this folder, so it must not be announced as a new one.
             sb.Append(d.FreshFolder ? "\n  wrote the verified mesh into a new mod folder: " : "\n  wrote the verified mesh into the mod folder: ")
               .Append(d.OutputModFolder).Append('\n');
+            if (d.FolderCopy == NifFolderCopy.Replaced) sb.Append("  replaced: ").Append(WriteSentences.Twins.FileReplacedOwnFolder).Append('\n');
+            var folderName = Path.GetFileName(d.OutputModFolder) is { Length: > 0 } f ? f : "the new folder";
+            // The folder's modlist.txt standing decides what is still owed; docs/architecture/assets.md has the table.
+            var enableNeed = ModListStanding.EnableFor(d.FolderState);
+            string enable = WriteSentences.EnableFolder(enableNeed, "this folder");
+            const string notWonYet = " 'Wrote it' is not 'it wins' until you do.\n";
             // A successful write can land with NO current winner, and there is nothing to sort above then.
             if (d.CurrentWinner is null)
-                sb.Append("  TO MAKE IT WIN: nothing else provides this path — once '")
-                  .Append(Path.GetFileName(d.OutputModFolder) is { Length: > 0 } f ? f : "the new folder")
-                  .Append("' is enabled in MO2, the edited copy wins. 'Wrote it' is not 'it wins' until you do.\n");
+                sb.Append(enableNeed == StepNeed.No
+                    ? $"  WINS: nothing else provides this path, and '{folderName}' is enabled, so the edited copy wins once MO2 picks up the new file ({WriteSentences.MoRefresh}) — nothing to enable or sort.\n"
+                    : $"  TO MAKE IT WIN: nothing else provides this path — once '{folderName}' is enabled in MO2, the edited copy wins.{notWonYet}");
             else if (d.WinnerIsDestination)
                 // The folder the mesh just landed in is the winner: an into= re-edit, already enabled and already on top.
                 sb.Append("  ALREADY WINS: '")
                   .Append(Path.GetFileName(d.OutputModFolder) is { Length: > 0 } own ? own : "the patch folder")
-                  .Append("' already provided this mesh and is enabled, so the edited copy replaces its own earlier copy and keeps winning — nothing to enable or sort.\n");
+                  .Append("' already provided this mesh and is enabled, so the edited copy keeps winning — nothing to enable or sort.\n");
             else if (d.WinnerLosesOnEnable)
                 // A BSA or the game's Data folder is the bottom of the root list: any enabled mod's loose copy beats it.
-                sb.Append("  TO MAKE IT WIN: enable this folder in MO2 — a loose file in an enabled mod beats ")
-                  .Append(d.CurrentWinner)
-                  .Append(" at any priority, so no sorting is needed. 'Wrote it' is not 'it wins' until you do.\n");
+                sb.Append(enableNeed == StepNeed.No
+                    ? $"  WINS: '{folderName}' is enabled, and a loose file in an enabled mod beats {d.CurrentWinner} at any priority, so the edited copy wins once MO2 picks up the new file ({WriteSentences.MoRefresh}) — nothing to enable or sort.\n"
+                    : $"  TO MAKE IT WIN: {enable} — a loose file in an enabled mod beats {d.CurrentWinner} at any priority, so no sorting is needed.{notWonYet}");
             else if (d.WinnerIsOverwrite)
                 // MO2's overwrite folder is the top loose root: no mod folder out-ranks it and no left-pane sort reaches it.
-                sb.Append("  TO MAKE IT WIN: enable this folder in MO2, then move or delete the copy in ")
+                sb.Append("  TO MAKE IT WIN: ").Append(enableNeed == StepNeed.No ? "move or delete the copy in " : enable + ", then move or delete the copy in ")
                   .Append(d.CurrentWinner)
-                  .Append(" — MO2's overwrite folder sits ABOVE every mod in the VFS, so neither enabling nor sorting takes this path off it. 'Wrote it' is not 'it wins' until you do.\n");
-            else if (d.FreshFolder)
+                  .Append(" — MO2's overwrite folder sits ABOVE every mod in the VFS, so neither enabling nor sorting takes this path off it.").Append(notWonYet);
+            else if (d.FolderState == ModFolderState.Unlisted)
                 // A folder MO2 has not seen registers at the highest priority, so ticking it is the whole job.
                 sb.Append("  TO MAKE IT WIN: enable this folder in MO2 — MO2 registers a folder it has not seen at the highest priority, so it out-ranks ")
                   .Append(d.CurrentWinner)
                   .Append(" with no sorting (loose beats BSA; among loose, the later mod wins). 'Wrote it' is not 'it wins' until you do.\n");
             else
-                sb.Append("  TO MAKE IT WIN: enable this folder in MO2 and sort it ABOVE ")
-                  .Append(d.CurrentWinner)
-                  .Append(" (loose beats BSA; among loose, the later mod wins). 'Wrote it' is not 'it wins' until you do.\n");
+                sb.Append(LooseWinnerStep(enableNeed, d.SortNeed, enable, folderName, d.CurrentWinner));
         }
 
         if (d.Warnings.Count > 0)
@@ -945,7 +986,33 @@ static class NifSetWire
             sb.Append("\n  notes:\n");
             foreach (var w in d.Warnings) sb.Append("    - ").Append(w).Append('\n');
         }
+        // in-place first-touch consent: the report above, then the confirmation verbatim, not an error.
+        if (d.State == NifSetState.Consent) sb.Append('\n').Append(d.AckPrompt).Append('\n');
         return sb.ToString().TrimEnd('\n');
+    }
+
+    /// <summary>The consent prompt's heading of the report's save-changes block, which its handshake points at.</summary>
+    internal const string SaveChangesHeading = "the save also changes";
+
+    /// <summary>The consent prompt's first report line.</summary>
+    internal const string NothingWrittenYet = "NOTHING WRITTEN YET: below is what the acknowledged call would write, built and verified in memory; the confirmation follows it.";
+
+    /// <summary>The next step for an existing folder against a loose winner in another mod, from what enabling and sorting are still owed.</summary>
+    static string LooseWinnerStep(StepNeed enableNeed, StepNeed sortNeed, string enable, string folderName, string winner)
+    {
+        const string tail = " (loose beats BSA; among loose, the later mod wins). 'Wrote it' is not 'it wins' until you do.\n";
+        string sort = sortNeed == StepNeed.Maybe ? $"sort it ABOVE {winner} if it sits below it" : $"sort it ABOVE {winner}";
+        if (enableNeed == StepNeed.No)
+            return sortNeed switch
+            {
+                StepNeed.No => $"  WINS: '{folderName}' is enabled and already sits ABOVE {winner}, so the edited copy wins once MO2 picks up the new file ({WriteSentences.MoRefresh}) — nothing to enable or sort.\n",
+                _ => $"  TO MAKE IT WIN: this folder is enabled already; in MO2's left pane, {sort}{tail}",
+            };
+        if (sortNeed == StepNeed.No)
+            return $"  TO MAKE IT WIN: {enable} — it already sits ABOVE {winner} in the left pane, so no sorting is needed{tail}";
+        return enableNeed == StepNeed.Maybe
+            ? $"  TO MAKE IT WIN: {enable}, and {sort} — houseCARL could not read this profile's modlist.txt, so it cannot tell which{tail}"
+            : $"  TO MAKE IT WIN: {enable} and {sort}{tail}";
     }
 
     static void AppendProviders(StringBuilder sb, IReadOnlyList<NifProvider> providers)

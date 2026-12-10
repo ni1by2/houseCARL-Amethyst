@@ -110,4 +110,8 @@ public sealed class AtomicCommitGuardTests : IDisposable
 
         Assert.Equal(prior, File.ReadAllBytes(final));
     }
+    public static string Held(string path)
+        => $"houseCARL could not write '{path}': it or houseCARL's staged copy of it is open, in another program (xEdit, the "
+         + "game or a virus scan, for example) or in another houseCARL call reading it, so the file is as it was; close any "
+         + "program holding it and rerun the call.";
 }

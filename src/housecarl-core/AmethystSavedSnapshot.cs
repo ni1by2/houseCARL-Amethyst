@@ -1057,6 +1057,19 @@ public sealed class AmethystSavedSnapshot
         return Input(Path.GetFullPath(path), required: true)!;
     }
 
+    /// <summary>Read the current copy in an owned mod folder, including files staged since Refresh.</summary>
+    public byte[] ReadOwnedStagedAsset(string path)
+    {
+        var stamp = LinuxFileIdentity.Of(path);
+        if (LinuxFileIdentity.Canonical(path) != path)
+            throw new InvalidOperationException($"staged asset passes through a symlink: '{path}'");
+        var bytes = File.ReadAllBytes(path);
+        if (LinuxFileIdentity.Of(path) != stamp)
+            throw new InvalidOperationException($"staged asset changed during the call: '{path}'; retry");
+        RememberSource(path, stamp);
+        return bytes;
+    }
+
     /// <summary>Capture an exact direct-child listing for user metadata that participates in a read result.</summary>
     public IReadOnlyList<string> CaptureAdditionalDirectoryListing(string directory)
     {

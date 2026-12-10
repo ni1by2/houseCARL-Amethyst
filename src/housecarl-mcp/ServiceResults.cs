@@ -115,6 +115,11 @@ public sealed record CrossQueryOutcome(
     /// <summary>The scan's pinned resolver and view, so the render's per-match fills read off the same build the scan matched. Never serialized.</summary>
     internal LoadOrderService.ViewPin? Pin { get; init; }
 
+    /// <summary>Row <paramref name="i"/>'s body as read for display, named by the copy where= judged: the EditorID
+    /// is the scan's, the fields the display pole's.</summary>
+    internal ReadOutcome Named(int i, ReadOutcome o) =>
+        o.Record is { } r && Prefilled is { } pre && i < pre.Count ? o with { Record = r with { EditorId = pre[i].EditorId } } : o;
+
     public static CrossQueryOutcome Fail(string error) => new(Array.Empty<FormKey>(), null, 0, false, error);
 }
 
@@ -216,6 +221,9 @@ public sealed record SeqOutcome(
     bool Success, string? Error, string? SeqPath, string? ModFolder,
     IReadOnlyList<HousecarlCore.SeqFile.SeqQuest> Quests, string PluginFileName, bool WroteIntoPluginFolder)
 {
+    /// <summary>The destination folder's standing in modlist.txt as the write resolved it; Disabled reads as "enable it".</summary>
+    public HousecarlCore.ModFolderState FolderState { get; init; } = HousecarlCore.ModFolderState.Disabled;
+
     /// <summary>Where the source plugin resolved from: "direct path", or the located hit's own label; which copy was read decides which quest set the .seq covers. Null on a refusal taken before the source resolved.</summary>
     public string? ResolvedFrom { get; init; }
 

@@ -200,7 +200,7 @@ public sealed class AssetWalkTests : IClassFixture<AssetWalkWorld>
             n.Template.SetTo(to);
             n.Configuration.TemplateFlags = NpcConfiguration.TemplateFlag.Traits;
         }
-        var (roots, errors) = NpcFace.FaceRoots(a, fk => mod.Npcs.TryGetValue(fk));
+        var (roots, errors, _, _, _) = NpcFace.FaceRoots(a, fk => mod.Npcs.TryGetValue(fk));
         Assert.Empty(roots);
         Assert.Contains(errors, e => e.Contains("loops") && e.Contains(FormIdToken.Of(a.FormKey)) && e.Contains(FormIdToken.Of(b.FormKey)));
     }

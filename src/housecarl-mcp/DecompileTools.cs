@@ -13,7 +13,7 @@ public static class DecompileTools
 {
     [McpServerTool(Name = ToolNames.DecompileScript, Title = "Decompile a compiled Papyrus script (.pex → .psc)"),
      Description(
-         "Decompile Papyrus scripts (.pex) to source (.psc), one or a whole mod's in one call. Select as " +
+         "Decompile Papyrus scripts (.pex) to source (.psc), one or a whole mod's. Select as " +
          ToolNames.AssetStatus + " does: paths= (Data paths, 'scripts/<name>.pex'; or a .pex file on disk by full path), " +
          "under= (folder or glob) and provider= (which files). Each Data path is read from its winning copy, loose or in " +
          "an archive, with no extract step; source_provider= reads another mod's copy (a disabled mod's too). A bare " +
@@ -23,9 +23,11 @@ public static class DecompileTools
          "one file on disk with no other selector and no source_provider=, format=json, limit=, offset=, counts_only= or " +
          "max_chars= answers in one result, with no rows and no [accounting] line. Needs your configured manager connection, except " +
          "for files on disk with out_path=; needs no external tool.\n\n" +
-         "Names, types, properties, states, events and docstrings survive; control flow is reconstructed and proven. Losses " +
+         "Names, types, properties, states, events and docstrings survive; control flow is reconstructed. Losses " +
          "every decompiler shares: .pex has no parameter defaults, so a '= None' default comes back only where a call in the " +
-         "same script omitted that argument, and comments and blank-line layout are gone. A script built by an optimizing " +
+         "same script omitted that argument, and comments and blank-line layout are gone. houseCARL drops a call's " +
+         "trailing raw-None arguments from its text and counts them before the close paren, one None per argument " +
+         "(';/ +2 omitted: None, None /;'), so the call passes its shown arguments plus that count. A script built by an optimizing " +
          "compiler (Caprica) decompiles to correct source that will not recompile byte-identical under the CK compiler; the " +
          "result notes it when it detects optimizer patterns, but a result without the note does not prove the .pex came " +
          "from the CK compiler. A function that cannot be proven is emitted as a failure comment with its raw bytecode, so " +
@@ -365,7 +367,7 @@ public static class DecompileTools
         var outSb = new StringBuilder();
         outSb.Append("decompile ").Append(o.FunctionsFailed == 0 ? "OK" : "PARTIAL").Append(": ")
              .Append(Path.GetFileName(pex)).Append(" → ").Append(string.Join(", ", o.Written)).Append('\n');
-        outSb.Append(selectedBackend == "champollion" ? "external decompiler output validated" : o.FunctionsTotal + " function(s)");
+        outSb.Append(selectedBackend == "champollion" ? "external output validated" : o.FunctionsTotal + " function(s)");
         if (o.FunctionsFailed > 0)
         {
             outSb.Append(", ").Append(o.FunctionsFailed).Append(" FAILED — each is a loud comment block with its raw bytecode in the .psc, which will NOT compile as-is:");
@@ -373,12 +375,12 @@ public static class DecompileTools
         }
         else outSb.Append(", all structured clean.");
         if (o.OptimizerHints > 0)
-            outSb.Append("\nnote: optimizer-compiled patterns detected (Caprica class) — source is correct; byte-identity vs the original .pex under the CK compiler is not expected.");
+            outSb.Append("\nnote: ").Append(DecompileBatch.OptimizerNote);
         outSb.Append(HierarchySentence(hierarchy));
         outSb.Append("\ndecompiler backend: ").Append(selectedBackend);
         if (externalVersion is not null) outSb.Append(" v").Append(externalVersion);
         if (selectedBackend == "champollion") outSb.Append(". Champollion reconstruction is unverified: review the source and test it by recompiling before treating it as a replacement.");
-        outSb.Append("\nknown format losses (every decompiler): a parameter default is not in the .pex, so it survives only where a call in the same script omitted the argument — a parameter with no such call comes back with its default missing; comments/layout are gone (docstrings survive).");
+        outSb.Append('\n').Append(DecompileBatch.Losses);
         // The destination line must match where the .psc went; an out_path= folder is no patch to recompile into.
         outSb.Append(chosenOutput
             ? "\nthe .psc is in the folder you named with out_path= (path above) — review it, edit it, and recompile with " + ToolNames.CompileScript + "."

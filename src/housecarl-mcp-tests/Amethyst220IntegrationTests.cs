@@ -9,6 +9,56 @@ namespace HousecarlMcpTests;
 public sealed class Amethyst220IntegrationTests
 {
     [Fact]
+    public void ASecondMeshEditReadsTheStagedMeshWithoutRefresh()
+    {
+        using var fixture = new AmethystWireFixture();
+        const string mesh = "meshes/hcguard.nif";
+        var original = NifSetMeshes.Guard();
+        fixture.World.AddSavedFile("Beta", mesh, original);
+        var first = fixture.Server.Call(ToolNames.NifSet, JsonSerializer.Serialize(new
+        {
+            paths = new[] { mesh }, op = "rename_shape", target = "GuardShape", new_name = "EditedGuard",
+            patch = "RepeatedEdit"
+        }));
+        Assert.False(first.IsError, first.Describe());
+        var second = fixture.Server.Call(ToolNames.NifSet, JsonSerializer.Serialize(new
+        {
+            paths = new[] { mesh }, op = "set_scale", target = "EditedGuard", scale = "2",
+            into = "houseCARL - RepeatedEdit", confirm_amethyst_redeploy = true, confirm_live_deployment_change = true
+        }));
+        Assert.False(second.IsError, second.Describe());
+        var output = Path.Combine(fixture.World.Library, "mods", "houseCARL - RepeatedEdit", "meshes", "hcguard.nif");
+        Assert.Equal(2f, NifSetMeshes.ShapeOf(File.ReadAllBytes(output), "EditedGuard")!.Scale);
+    }
+
+    [Fact]
+    public void TexturePngExportRefusesProtectedFoldersAndLeavesAnExistingImageAlone()
+    {
+        using var fixture = new AmethystWireFixture();
+        const string texture = "textures/hctiny.dds";
+        fixture.World.AddSavedFile("Beta", texture, [.. TextureHeaderTests.Dds(1, 1, dxgi: 28), 20, 30, 40, 255]);
+        var external = Directory.CreateTempSubdirectory("hc-texture-output-").FullName;
+        try
+        {
+            string Args(string path) => JsonSerializer.Serialize(new
+            {
+                paths = new[] { texture }, project = new { form = "texture", pixels = true, images = path }
+            });
+            var refused = fixture.Server.Call(ToolNames.AssetStatus, Args(fixture.World.Profile));
+            Assert.True(refused.IsError, refused.Describe());
+            var served = fixture.Server.Call(ToolNames.AssetStatus, Args(external));
+            Assert.False(served.IsError, served.Describe());
+            var files = Directory.GetFiles(external, "*.png");
+            Assert.Equal(2, files.Length);
+            File.WriteAllText(files[0], "keep");
+            var again = fixture.Server.Call(ToolNames.AssetStatus, Args(external));
+            Assert.Contains("could not write it", again.Text);
+            Assert.Equal("keep", File.ReadAllText(files[0]));
+        }
+        finally { Directory.Delete(external, true); }
+    }
+
+    [Fact]
     public void BatchDecompileReportsUnreadableSiblingsInCaseDistinctHostFolders()
     {
         if (OperatingSystem.IsWindows()) return;

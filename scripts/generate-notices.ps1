@@ -78,6 +78,7 @@ $mutagenCommits = Read-JsonFile $CommitsFile
 # ---- what the publish actually put beside the exe --------------------------
 $shippedDlls = @{}
 foreach ($d in (Get-ChildItem $PublishDir -File -Filter '*.dll')) { $shippedDlls[$d.Name.ToLowerInvariant()] = $true }
+if (Test-Path (Join-Path $PublishDir 'libSkiaSharp.so')) { $shippedDlls['libskiasharp.so'] = $true }
 if ($shippedDlls.Count -eq 0) { throw "no DLLs in the publish directory: $PublishDir" }
 
 $deps = Read-JsonFile $DepsFile

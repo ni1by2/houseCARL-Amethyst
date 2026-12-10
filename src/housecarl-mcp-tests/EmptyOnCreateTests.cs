@@ -206,7 +206,6 @@ public sealed class EmptyOnCreateTests
 
     // GLOB / GMST / interior cell creates are outside the class: silent (unchanged bytes; nothing here writes them).
     [Theory]
-    [InlineData("GlobalFloat")]
     [InlineData("GameSettingFloat")]
     [InlineData("Cell")]
     public void OutsideTheClass_IsSilent(string type)

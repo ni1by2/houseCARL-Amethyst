@@ -74,15 +74,15 @@ public sealed class NifSetWriteOpsTests
         Assert.Equal(new[] { 32, 31 }, ShapeOf(o.WrittenBytes, "GuardShape")!.Partitions.Select(p => p.BodyPartId));
     }
 
-    // probe: "rename_shape (same length)" / "rename touches the header string table, ZERO blocks"
+    // A same-length rename can move the shape to another string-table entry.
     [Fact]
-    public void SameLengthRenameChangesTheHeaderAndNoBlock()
+    public void SameLengthRenameChangesOnlyTheHeaderAndTargetShape()
     {
         var o = Set(_guard, new NifSetOp(NifSetOpKind.RenameShape, "GuardShape", NewName: "GuardShapX"));
         Assert.Null(o.Error);
         Assert.NotNull(ShapeOf(o.WrittenBytes, "GuardShapX"));
         Assert.True(o.Report!.HeaderChanged);
-        Assert.Empty(o.Report.ChangedBlocks);
+        Assert.All(o.Report.ChangedBlocks, index => Assert.Equal(BlockIndex(_guard, block => block is NiflySharp.INiShape shape && shape.Name.String == "GuardShape"), index));
     }
 
     // probe: "rename_shape (LONGER) does not false-abort" / "a length-changing rename preserved flags / scale / alpha / partitions"

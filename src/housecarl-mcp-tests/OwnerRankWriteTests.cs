@@ -41,7 +41,7 @@ public sealed class OwnerRankWriteTests : IDisposable
         _npc = b.Npcs.AddNew("HcOrNpc").FormKey;
         _npcInventory = b.Npcs.AddNew("HcOrNpcInventory").FormKey;
         _leveled = b.LeveledNpcs.AddNew("HcOrLeveled").FormKey;
-        var global = new GlobalShort(b) { EditorID = "HcOrGlobal" };
+        var global = new GlobalShort(b) { EditorID = "HcOrGlobal", Data = 1 };
         b.Globals.Add(global);
         _global = global.FormKey;
         FormKey Chest(string edid) => b.Containers.AddNew(edid).FormKey;

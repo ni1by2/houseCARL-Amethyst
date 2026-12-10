@@ -1218,9 +1218,9 @@ static class JsonWire
         if (whereWinner)
             return winnerFields
                 ? $"the MATCH and the field values are both the load-order WINNER's (where_source=winner, {wf})."
-                : $"the MATCH was selected on the load-order WINNER (where_source=winner), but the field values shown are each match's SCOPED plugin's OWN version — pass {wf} to display the winner too.";
+                : $"the MATCH was selected on the load-order WINNER (where_source=winner), and each row's editorid is the winner's, but the field values shown are each match's SCOPED plugin's OWN version — pass {wf} to display the winner too.";
         return winnerFields
-            ? $"field values are the load-order WINNER's ({wf}); each match was SELECTED on its scoped plugin's body."
+            ? $"field values are the load-order WINNER's ({wf}); each match was SELECTED on its scoped plugin's body, and its editorid is that body's."
             : $"field values are each match's SCOPED plugin's OWN version, NOT the live load-order winner — pass {wf} for load-order truth.";
     }
 
@@ -2855,24 +2855,35 @@ static class JsonWire
         using var ms = new CharCountedStream();
         using (var w = new Utf8JsonWriter(ms, Opts))
         {
-            w.WriteStartObject();
-            w.WriteString("profile", d.ProfileName.Length > 0 ? d.ProfileName : "(unconfigured)");
-            if (d.Provider is { } provider) w.WriteString("provider", provider);
-            // The caveats lead, as in the text render: an ABSENT below is authoritative only when both are empty.
-            w.WriteBoolean("read_incomplete", d.ReadIncomplete);
-            int caveatsOmitted = WriteCappedStringArray(w, ms, "bsa_failures", d.BsaFailures, budget)
-                               + RootFailuresJson(w, ms, d, budget)
-                               + WriteCappedStringArray(w, ms, "warnings", d.Warnings, budget);
-            caveatsOmitted += AssetNotesJson(w, ms, d, budget);
-
-            w.WriteStartArray("results");
+            int caveatsOmitted = WriteAssetHead(w, ms, d, budget);
+            int depth = w.CurrentDepth;
+            int rowsOpen = Size(w, ms);
             int rendered = 0;
+            int? oversize = null;
             foreach (var r in d.Results)
             {
-                // rendered > 0: the FIRST row always renders its core answer, as BatchRender does on the text lane.
-                if (rendered > 0 && Over(w, ms, budget)) break;
-                WriteAssetRow(w, r, d.BsaFailures.Count > 0, d.Warnings.Count > 0, d.RootFailures.Count > 0);
-                rendered++;
+                if (d.Texture is null)
+                {
+                    if (rendered > 0 && Over(w, ms, budget)) break;
+                    WriteAssetRow(w, r, d.BsaFailures.Count > 0, d.Warnings.Count > 0, d.RootFailures.Count > 0);
+                    rendered++;
+                    continue;
+                }
+                int index = rendered;
+                void WritePath(Utf8JsonWriter pw)
+                {
+                    // The texture form writes each path's copies as rows; a path is rendered whole or not at all.
+                    TextureJson.WritePath(pw, d.Texture, index);
+                }
+                // Every path is measured before it is written, the first one too, as BatchRender takes its items back.
+                int cost = MeasureUnit(depth, rendered > 0, WritePath);
+                int at = Size(w, ms);
+                if (at + cost <= budget) { WritePath(w); rendered++; continue; }
+                // Named with its max_chars when it would not fit an empty rows array under the head as written; a later
+                // path pays the separator a first one does not.
+                if (rowsOpen + cost - (rendered > 0 ? Framing.Separator : 0) > budget)
+                    oversize = AssetNeeded(d, AssetLead(d, int.MaxValue / 2) + (at - rowsOpen) + cost, spill);
+                break;
             }
             w.WriteEndArray();
 
@@ -2882,12 +2893,55 @@ static class JsonWire
             w.WriteBoolean("truncated", counts.Truncated > 0 || caveatsOmitted > 0);
             // The out parameter is the ROWS' cut alone: an artifact holds rows.
             truncated = counts.Truncated > 0;
-            WriteAssetAdvice(w, counts, cap, caveatsOmitted > 0);
+            WriteAssetAdvice(w, counts, cap, caveatsOmitted > 0, oversize);
             if (spill is not null) Artifacts.WriteSpillStateJson(w, spill);
             WriteCapOverrun(w, ms, cap);
             w.WriteEndObject();
         }
         return Finish(ms);
+    }
+
+    /// <summary>Everything asset_status writes ahead of its first path, ending with the rows array open: the caveats cut
+    /// to <paramref name="budget"/>, whose omitted entries it returns.</summary>
+    static int WriteAssetHead(Utf8JsonWriter w, CharCountedStream ms, AssetStatusData d, int budget)
+    {
+        w.WriteStartObject();
+        w.WriteString("profile", d.ProfileName.Length > 0 ? d.ProfileName : "(unconfigured)");
+        if (d.Provider is { } provider) w.WriteString("provider", provider);
+        // The caveats lead, as in the text render: an ABSENT below is authoritative only when both are empty.
+        w.WriteBoolean("read_incomplete", d.ReadIncomplete);
+        int caveatsOmitted = WriteCappedStringArray(w, ms, "bsa_failures", d.BsaFailures, budget)
+                           + RootFailuresJson(w, ms, d, budget)
+                           + WriteCappedStringArray(w, ms, "warnings", d.Warnings, budget);
+        caveatsOmitted += AssetNotesJson(w, ms, d, budget);
+        if (d.Texture is { } texture) TextureJson.WriteHead(w, texture);
+        w.WriteStartArray(d.Texture is null ? "results" : "rows");
+        return caveatsOmitted;
+    }
+
+    /// <summary>The head's width with its caveats cut to <paramref name="budget"/>; at a budget no head reaches, every caveat whole.</summary>
+    static int AssetLead(AssetStatusData d, int budget)
+    {
+        using var ms = new CharCountedStream();
+        using var w = new Utf8JsonWriter(ms, Opts);
+        WriteAssetHead(w, ms, d, budget);
+        return Size(w, ms);
+    }
+
+    /// <summary>The max_chars that renders <paramref name="body"/> (the uncut head and the paths up to and including the
+    /// oversize one) in ONE step, settled because the tail it reserves prints that cap.</summary>
+    static int AssetNeeded(AssetStatusData d, int body, SpillState? spill)
+    {
+        // The re-call spills again when later paths are cut, and its file name may take a collision suffix this one did not.
+        if (spill?.Spill is not null) body += ("-" + int.MaxValue).Length;
+        int needed = body + AssetTailReserve(d, body, spill);
+        for (int i = 0; i < 4; i++)
+        {
+            int next = body + AssetTailReserve(d, needed, spill);
+            if (next == needed) break;
+            needed = next;
+        }
+        return needed;
     }
 
     /// <summary>The <c>counts_only=</c> twin of <see cref="RenderAssetStatus"/>: no path rows, and the two layer tables are shared axes.</summary>
@@ -3000,6 +3054,7 @@ static class JsonWire
                         + RootFailuresJson(w, ms, d, cap)
                         + WriteCappedStringArray(w, ms, "warnings", d.Warnings, cap);
             omitted += AssetNotesJson(w, ms, d, cap);
+            if (d.Texture is { } texture) TextureJson.WriteHead(w, texture);
             w.WriteBoolean("truncated", omitted > 0);
             Artifacts.WriteSpillJson(w, spill);
             WriteCapOverrun(w, ms, cap);
@@ -3010,16 +3065,25 @@ static class JsonWire
 
     /// <summary>The three conditional sentences the text accounting composes, on the same conditions: the next page,
     /// an offset past the end, and the max_chars cut. Siblings of the <c>accounting</c> object, not members.</summary>
+    /// <param name="oversize">the max_chars that renders the next path, when it does not fit beside the head as written.</param>
     /// <param name="everySentence">write them all — the widest case the reserve measures.</param>
-    static void WriteAssetAdvice(Utf8JsonWriter w, TransportCounts c, int cap, bool caveatsCut,
+    static void WriteAssetAdvice(Utf8JsonWriter w, TransportCounts c, int cap, bool caveatsCut, int? oversize = null,
                                  bool everySentence = false)
     {
         TransportAccounting.WritePageAdviceJson(w, c, "path(s)", everySentence);
+        // The oversize spelling is the wider one, so the reserve measures it.
         if (everySentence || c.Truncated > 0 || caveatsCut)
-            w.WriteString("truncated_note",
-                $"max_chars={cap} cut content from this document — accounting.truncated names the resolved path(s) " +
-                "dropped and each *_omitted counter the caveat entries; raise max_chars, or page with limit=/offset=.");
+            w.WriteString("truncated_note", AssetCutNote(cap, everySentence ? int.MaxValue : oversize));
     }
+
+    /// <summary>The cut statement; with <paramref name="oversize"/>, the next path does not fit beside the head as
+    /// written, and the max_chars that renders it.</summary>
+    static string AssetCutNote(int cap, int? oversize) =>
+        $"max_chars={cap} cut content from this document — accounting.truncated names the resolved path(s) " +
+        "dropped and each *_omitted counter the caveat entries; " +
+        (oversize is { } needed
+            ? $"the next path does not fit beside this response's head (everything before its rows); raise max_chars to at least {needed}."
+            : "raise max_chars, or page with limit=/offset=.");
 
     /// <summary>The chars held back from max_chars for what this document writes outside the budgeted body, measured
     /// by serializing the WIDEST tail under the response's own writer options.</summary>
@@ -3146,15 +3210,29 @@ static class JsonWire
             w.WriteString("raw", l.Link.Raw);
             WriteNullable(w, "data_path", l.Link.DataPath);
             if (l.Link.Error is not null) w.WriteString("error", l.Link.Error);
-            if (l.Hit is { } lh)
+            // A head's slot 6: the string is not loaded, so its standing is the keyed tint's, under face_tint.
+            if (l.Link.Face is { } face)
             {
-                w.WriteBoolean("exists", lh.Exists);
-                if (lh.Winner is { } lw) WriteAssetProvider(w, "winner", lw); else w.WriteNull("winner");
-                AbsentWords.Write(w, lh.Hidden);
+                w.WriteBoolean("loaded", false);
+                w.WriteStartObject("face_tint");
+                w.WriteString("data_path", face.Tint);
+                if (l.Head?.Drawn is { } drawn) w.WriteBoolean("drawn", drawn); else w.WriteNull("drawn");
+                if (l.Head?.Error is { } drawnErr) w.WriteString("drawn_error", drawnErr);
+                WriteHit(l.Hit);
+                w.WriteEndObject();
             }
+            else WriteHit(l.Hit);
             w.WriteEndObject();
         }
         w.WriteEndArray();
+
+        void WriteHit(AssetHit? hit)
+        {
+            if (hit is null) return;
+            w.WriteBoolean("exists", hit.Exists);
+            if (hit.Winner is { } lw) WriteAssetProvider(w, "winner", lw); else w.WriteNull("winner");
+            AbsentWords.Write(w, hit.Hidden);
+        }
     }
 
     /// <summary>One provider. <paramref name="name"/> null writes it as an array element.</summary>
@@ -3248,6 +3326,10 @@ static class JsonWire
             w.WriteBoolean("winner_is_overwrite", r.WinnerIsOverwrite);
             w.WriteBoolean("winner_is_destination", r.WinnerIsDestination);
             w.WriteBoolean("winner_loses_on_enable", r.WinnerLosesOnEnable);
+            // The write_seq keys, for the same fact: what the write found at the destination file.
+            w.WriteBoolean("replaced", r.Prior != PriorFile.None);
+            w.WriteBoolean("replaced_same_bytes", r.Prior == PriorFile.SameBytes);
+            WriteNullable(w, "replaced_note", PlaceWire.PriorLine(r));
             // Bytes served out of a mod MO2 does not load are a fact of the SOURCE.
             if (r.SourceOffOrderProvider is { } offOrder)
                 w.WriteString("source_off_order_note", WriteSentences.PlaceSourceOffOrder(offOrder, r.SourceOffOrderOwnerEnabled, r.SourceOffOrderKind));

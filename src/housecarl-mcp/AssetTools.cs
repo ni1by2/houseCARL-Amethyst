@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
 using ModelContextProtocol.Server;
+using HousecarlCore;
 
 namespace HousecarlMcp;
 
@@ -61,7 +62,8 @@ public static class AssetTools
                      "two folders). That is judged on the winning MO2 layer, so two archives of one mod are not " +
                      "flagged, nor are two files both in the game's Data folder or both in overwrite. The pair is " +
                      "the one every FaceGen tool names: the NPC record is read, a Traits-templated NPC gives its " +
-                     "template root's pair (a leveled template each member's, marked one of N), and an NPC with no " +
+                     "template root's pair (a leveled template each member's, marked one of N), an NPC a SkyPatcher " +
+                     "visual-style line draws from another NPC gives that NPC's pair, and an NPC with no " +
                      "pair (a race without FaceGenHead, ACBS flag 0x100, the Traits flag with no Template, a FormID " +
                      "no plugin defines) is an error row with the reason, one per reason: a leveled template's " +
                      "pairless member or broken chain entry is its own row, beside the other members' pairs. The folder is the defining master, never " +
@@ -86,23 +88,25 @@ public static class AssetTools
         [Description(FileExclusion.Text + " With a walk, it narrows the selection the walk seeds from.")]
             ListArg? exclude = null,
         [Description("Optional. On every .nif row that resolves, list the files the winning copy names, each with the " +
-                     "Data path it maps to and that path's winner, each file once at its first site (one line per kind " +
-                     "and stored string, matched ignoring case): texture-set slots, effect-shader textures, and the root node's " +
+                     "Data path it maps to and that path's winner or ABSENT ('not read' instead of ABSENT for a " +
+                     "texture-set slot the shape's shader never loads), each file once at its first site (one line per kind " +
+                     "and stored string, or on a FaceGen head's slot 6 per its face tint, matched ignoring case): texture-set slots, effect-shader textures, and the root node's " +
                      "'HDT Skinned Mesh Physics Object' (the HDT-SMP physics XML, Data-relative) and 'BODYTRI' " +
                      "(meshes-relative) string extra data. With provider=, the links are still the winning copy's, " +
-                     "and the heading names it. A string that names no Data path says why. " + ToolNames.NifInspect +
+                     "and the heading names it. A string that names no Data path says why. " + AssetWire.FaceTintLinkWords + " " + ToolNames.NifInspect +
                      " sections=paths lists every site. A " +
                      "to_file= or spilled file carries the same links on each row; refused with counts_only=, and " +
                      "with a walk (walk=true or a walk object), which already follows these files as nodes.")]
             bool links = false,
         [Description("Optional. Walk from the selected paths and records= to every file they reach, returning one node " +
                      "per file: the paths a record lists, its implicit files (a seed NPC's FaceGen head and tint, or its " +
-                     "Traits template root's, each member of a leveled template marked one of N; .pex scripts, fragment " +
+                     "Traits template root's or the NPC's a SkyPatcher visual-style line draws it from, each member of a leveled template marked one of N; .pex scripts, fragment " +
                      ".pex files, a start-game-enabled quest's Seq\\<plugin>.seq; a dialogue line's voice .fuz, or the " +
-                     ".xwm/.wav and .lip it ships as, for a line that is a seed, a seeded topic's line, or one a form link reaches; no line is found off the NPC that speaks it), then the links each file names (a mesh's textures, SMP XML and " +
+                     ".xwm/.wav and .lip it ships as, for a line that is a seed, a seeded topic's line, or one a form link reaches; no line is found off the NPC that speaks it), then the links each file names (a mesh's textures, where a FaceGen head's " +
+                     "FaceTint slot 6 is the tint at the head's own key, its node noting a head no NPC in the order draws, or why that was not read; SMP XML and " +
                      "BODYTRI, a script's parent .pex), recursively. Each node is marked from-source (source_provider= " +
                      "ships it), elsewhere (another provider wins it, named), present, or absent; keyed nodes sit at a " +
-                     "FormID-named path, so a renumbering copy carries them rather than placing them. A formids= " +
+                     "FormID-named path, so they serve only a copy that keeps the FormKey; a copy that changes it leaves them at the old id. A formids= " +
                      "seed, or a root, with no FaceGen pair is a note with the reason, not a node. With " +
                      "source_provider= shipping any node, the node list is followed by those nodes as a housecarl_place assets= " +
                      "array (counts_only=: their count only; none ships: no such line, and the count reads from_source=0). " +
@@ -161,7 +165,9 @@ public static class AssetTools
                      "not (the donor), 'overwrite', 'Data' or an active archive's filename. Each node it ships is from-source, " +
                      "except a loose file MO2 hides, which is absent and says so; " +
                      "one it does not is elsewhere or absent. Omitted, or '" + AssetSourceChoice.WinnerToken + "', names no " +
-                     "source: each node is present or absent. Without a walk it is not used, and a note says so.")]
+                     "source: each node is present or absent. With project={form:\"texture\"}, the copies the form reads: '" +
+                     AssetSourceChoice.WinnerToken + "' (the default) the winning copy, an active provider's name its copy, '" +
+                     AssetSourceChoice.AllToken + "' every provider's. Without a walk or that form it is not used, and a note says so.")]
             string? source_provider = null,
         [Description("Optional. Max paths to resolve and render. 0 = no limit. to_file= ignores it and covers the " +
                      "whole selection. Under counts_only=true it caps each census table's rows instead; the census " +
@@ -174,27 +180,83 @@ public static class AssetTools
                      "render only the manifest inline, as housecarl_records and housecarl_check do. One row per " +
                      "resolved path: the winner, loose or BSA (and which archive), the whole provider chain, and on " +
                      "a formids= row the formid, the slot, the paired path, its winner, whether the two differ, and " +
-                     "face_note (the template root whose pair the row is, null for the NPC's own). The file covers the " +
+                     "face_note (the template root, or the root a SkyPatcher line leads to, whose pair the row is; then each " +
+                     "SkyPatcher face line that reaches the NPC without drawing it from another NPC, and why, on the " +
+                     "NPC's own pair too; null for the NPC's own pair with no such line). The file covers the " +
                      "whole selection: limit= does not narrow it and row_count equals total. Re-enter it via " +
                      "paths=[\"@<path>\"], or subtract it with exclude=[\"@<path>\"]; its identity column is 'path', so it " +
                      "is not a formids= list. Under a walk, one row per node in walk order, the same rows a spilled walk " +
-                     "writes: the files the walk reaches, which exclude= takes as the reached set.")]
+                     "writes: the files the walk reaches, which exclude= takes as the reached set. In row_schema a key without '?' is on every row, and 'key?' is on only some rows." + ToFileText.Replaces)]
             string? to_file = null,
         [Description("Optional. Return a census instead of path rows: which MO2 layers win how many paths, which " +
                      "layers provide a copy that another layer wins over, how the winners split between loose and " +
                      "BSA, and how many are absent. It covers the whole selection; limit= caps its tables' rows. " +
                      "On a walk, the walk's header, notes and counts per edge and per standing instead.")]
             bool counts_only = false,
-        [Description("Optional. 'text' (default) | 'json' (the same data, machine-readable, accounting in-band).")]
+        [Description("Optional. 'text' (default) | 'json' (the same data, machine-readable, accounting in-band). Under project= the default is 'json', and the texture form answers in JSON only.")]
             string? format = null,
         [Description("Optional. Character ceiling on the whole response; the path whose block would cross it is not written. What it holds back is not lost: the resolved result (under limit=, the window; on a walk, every node, whatever the window) is written whole to a file in the server's results directory, and the response names it. counts_only= spills nothing: a cut census says how many table rows it held back (layer rows; on a walk, edge and standing rows); raise max_chars or page the table with limit=. On a path-only sweep the first spill also builds the record index, which takes time on a large order. The alarms and the accounting line are always inside the ceiling; a cap too small for them says so and names the cap that clears it. 0 = the server default (~40k).")]
             int max_chars = 0,
         [Description("Retired: renamed paths=, the one name for a list of file paths on every file tool. A call passing this is refused.")]
-            JsonElement? asset_paths = null) => Guard.Tool(ToolNames.AssetStatus, call =>
+            JsonElement? asset_paths = null,
+        [Description("Optional. The shape of the answer; omitted, the rows above. {form: \"texture\", vram, pixels, mips, images, crop, scale}: the DDS header " +
+                     "facts of each selected .dds file, one row per copy read, in JSON only (format=\"text\" is refused; a " +
+                     "selected path that is not .dds has no row and is counted in non_dds_paths). source_provider= picks the copies. " +
+                     "Each row: path, provider, provider_kind, provider_mod, wins, provider_count, generated (the tool whose output folder ships " +
+                     "the copy, told by a plugin or marker file at that folder's root; \"DynDOLOD or xLODGen\" only where Occlusion.esp, " +
+                     "which both write, is the folder's sole marker; null otherwise, and in overwrite or Data), size_bytes (an archived copy's unpacked length), header_kind, " +
+                     "format, legacy_format, width_px, height_px, depth_px, array_size, mips, mip_chain (full, vanilla_complete, truncated), " +
+                     "cubemap, srgb, alpha_storage (what the format can hold: none, one_bit, full), validity (zero_bytes, not_dds, " +
+                     "data_short, bc_not_multiple_of_4, side_over_16384, nif_scan_unsupported, unknown_format), caveats, and error on a " +
+                     "copy that is not there or would not read. Under '" + AssetSourceChoice.AllToken + "' each row also has identical_to: " +
+                     "the other providers of the path whose bytes equal this copy's, among the copies that read (empty when " +
+                     "it equals none of them; null on an error row, whose copy is left out of the others' lists). Selection, " +
+                     "limit=, offset= (both count paths) and to_file= work as above, except that a to_file= file holds one row per copy: " +
+                     "its total counts the selected .dds paths and every one's copies are written, so under '" +
+                     AssetSourceChoice.AllToken + "' row_count can exceed total; walk=, links= and counts_only= are refused. " +
+                     "Reads headers and bytes; pixels only when the pixels member is true, and writes PNGs only into the " +
+                     "images member's folder (below).")]
+            AssetProject? project = null) => Guard.Tool(ToolNames.AssetStatus, call =>
     {
         // format first, so the unconfigured-MO2 prompt answers a json caller as a document.
         bool json = Wire.WantsJson(format, out var ferr);
         if (ferr is not null) return ToolAnswer.Refusal(ferr);
+        // The texture form answers in JSON, so an unset format is JSON, its refusals included.
+        TextureAsk? texture = null;
+        if (project is not null)
+        {
+            json |= string.IsNullOrWhiteSpace(format);
+            var form = project.form?.Trim();
+            if (string.IsNullOrEmpty(form))
+                return ToolAnswer.Refusal(json, "error: project.form is required; the one form is \"texture\".");
+            if (!form.Equals("texture", StringComparison.OrdinalIgnoreCase))
+                return ToolAnswer.Refusal(json, $"error: project.form='{project.form}' is not a form; the one form is \"texture\".");
+            if (!json)
+                return ToolAnswer.Refusal(false, "error: the texture form answers in JSON only; leave format unset or pass format=\"json\".");
+            if (ImagesError(project) is { } imagesErr) return ToolAnswer.Refusal(json, imagesErr);
+            if (project.images is { } imagesDir && AmethystSnapshotContext.Current is { } snapshot)
+            {
+                try
+                {
+                    var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(imagesDir.Trim()));
+                    if (AmethystSnapshotFilter.NearestExistingExternalRoot(full, snapshot) != full)
+                        return ToolAnswer.Refusal(json, "error: project.images must be an existing external directory in Amethyst mode.");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    return ToolAnswer.Refusal(json, "error: project.images: " + ex.Message);
+                }
+            }
+            var (mips, mipsErr) = ParseMips(project);
+            if (mipsErr is not null) return ToolAnswer.Refusal(json, mipsErr);
+            texture = TextureAsk.Parse(source_provider, project.vram, project.pixels) with
+            {
+                Mips = mips,
+                Images = project.images?.Trim(),
+                Crop = project.crop is { } c ? new TextureCrop(c.u ?? 0.5, c.v ?? 0.5, c.size, c.mip ?? 0) : null,
+                NativeScale = project.scale is not null,
+            };
+        }
         // A JSON null is no value, as unset is.
         if (asset_paths is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) })
             return ToolAnswer.Refusal(json, "error: asset_paths= is now paths= — pass the same list as paths=.");
@@ -214,6 +276,8 @@ public static class AssetTools
         var underTokens = underIn.Tokens;
         if (WalkGrammar.ReadAssetWalk(svc.Types, walk, out var walkValues) is { } walkErr) return ToolAnswer.Refusal(json, walkErr);
         bool walking = walkValues is not null;
+        if (texture is not null && (walking ? "walk=" : links ? "links=" : counts_only ? "counts_only=" : null) is { } notTexture)
+            return Refuse($"the texture form takes no {notTexture}; select textures by paths, under, formids or provider.");
 
         if (recordsIn.Tokens is { Length: > 0 } && !walking)
             return Refuse("records= seeds the walk — pass walk=true, or a walk object, with it.");
@@ -258,7 +322,7 @@ public static class AssetTools
         // The walk's own inputs, given without it, change nothing here: said, not dropped.
         var callNotes = new List<string>();
         if (sourcesIn.Tokens is { Length: > 0 }) callNotes.Add(ReadSentences.WalkOnlyInput("from_source="));
-        if (!string.IsNullOrWhiteSpace(source_provider)) callNotes.Add(ReadSentences.WalkOnlyInput("source_provider="));
+        if (!string.IsNullOrWhiteSpace(source_provider) && texture is null) callNotes.Add(ReadSentences.WalkOnlyInput("source_provider="));
 
         var (pathTokens, _, pathEcho, _) = pathsIn;
         var (idTokens, idDemand, idEcho, _) = idsIn;
@@ -289,7 +353,8 @@ public static class AssetTools
 
         // counts_only= resolves the WHOLE selection, as to_file= does: a census of a window would answer about a window while the rows that need paging had no knob.
         var data = svc.AssetStatus(pathTokens ?? Array.Empty<string>(), underTokens, counts_only ? 0 : limit, offset, seeds,
-                                   wholeSelection: wantFile || counts_only, provider: provider, links: links, exclude: exclusion);
+                                   wholeSelection: wantFile || counts_only, provider: provider, links: links, exclude: exclusion,
+                                   texture: texture);
         // The declared-cost refusal (the selection was counted and is past the bound) or an unknown provider: nothing was resolved.
         if (data.Refusal is { } refused) return ToolAnswer.Refusal(json, refused);
         if (callNotes.Count > 0) data = data with { Notes = callNotes };
@@ -310,6 +375,14 @@ public static class AssetTools
             };
             // Only when given, so a file of a call without it is main's.
             if (exclusion is not null) e.Insert(4, new("exclude", exclusion.Echo));
+            if (texture is not null)
+            {
+                e.Add(new("project", string.Join(", ", new[] { "texture", texture.Vram ? "vram" : null, texture.Pixels ? "pixels" : null,
+                                                                texture.Images is null ? null : "images" }.OfType<string>())));
+                e.Add(new("copies", texture.Token));
+                e.AddRange(TextureFields.MipsEcho(texture));
+                if (texture.Images is not null) e.AddRange(TextureJson.ImageEcho(texture));
+            }
             // WHICH rows the file holds, in the records lane's spelling — a re-read months later has no conversation to recover it from. Never on the to_file= arm, which is never a window.
             if (!wantFile && data.Selected != data.Results.Count)
                 e.Add(new("window", data.Results.Count == 0
@@ -340,6 +413,101 @@ public static class AssetTools
         // The text lane's ceiling arm; the json document caps itself as it writes.
         return ToolAnswer.Served(json ? manifestOnly : RenderCap.Settle(manifestOnly, cap));
     });
+
+    /// <summary>PROJECT on asset_status: one form, with its sub-parameters inside it.</summary>
+    public sealed class AssetProject
+    {
+        [Description("The form: 'texture', the one form. Required whenever project is given.")]
+        public string? form { get; set; }
+
+        [Description("texture form: add vram_bytes, the whole mip chain's bytes in video memory (× 6 for a cubemap, an " +
+                     "archived copy's from its header, never its stored size), installed and not resident; a format with " +
+                     "no GPU equivalent is marked vram_inferred in caveats. Default false.")]
+        public bool vram { get; set; }
+
+        [Description("texture form: decode each copy read and add its pixel facts, one entry per slice (cube face or array " +
+                     "item) per asked mip (mip 0 unless mips says otherwise), in decode order: slice, mip, width_px, height_px, then r_min, r_max, r_mean, g_min, g_max, " +
+                     "g_mean, b_min, b_max, b_mean, a_min, a_max, a_mean, and alpha_zero_share and alpha_full_share (the share of " +
+                     "the image's texels whose alpha is 0, and whose alpha is full: 255, or 1.0 decoded as float). Under " +
+                     "pixels_0_255 for a format decoded to bytes, pixels_float for one decoded to floats (R16G16B16A16 and " +
+                     "BC6H); a channel the format " +
+                     "lacks is reported as the decoder fills it (0, alpha full). Exact counts only: no threshold, class or " +
+                     "verdict. A copy whose pixels are not read has pixel_error instead (not a DDS, a format with no decode checked " +
+                     "against texconv, a volume, fewer bytes than its chain, a side over 16,384, more mips than reach 1x1, a " +
+                     "block-compressed side not a multiple of 4, or a float value that is not finite). Refused when the window " +
+                     "(after limit and offset) holds more than " + TextureAsk.PixelCopiesText + " copies the call would read, every " +
+                     "provider's under '" + AssetSourceChoice.AllToken + "', none for a path with no such copy (to_file=: the " +
+                     "whole selection). Default false.")]
+        public bool pixels { get; set; }
+
+        [Description("texture form, with pixels: the mip levels whose pixel facts are given, for every slice: a list of " +
+                     "levels such as [0, 1], or \"all\" for every level. Default [0], the full-size image. A level past a " +
+                     "copy's chain is left out of that copy's entries (its mips gives the chain's length).")]
+        public JsonElement? mips { get; set; }
+
+        [Description("texture form, with pixels: an absolute folder to draw each path's copies into as PNGs, winner first. " +
+                     "'<name>__<8 hex>__overview_<n>.png' (name: the path's file name, lower-cased, no extension): every copy's top level " +
+                     "(slice 0) side by side, each copy's long side at one shared size (a smaller copy not enlarged) that fits " + TextureImages.FitText + " px on the PNG's long side, " +
+                     "each label saying that copy's exact scale; a copy is " +
+                     "shrunk to no less than " + TextureImages.MinSideText + " px on its long side, so past what fits the panels go on into " +
+                     "numbered PNGs. '__detail_<n>.png': the same UV region of every copy at native texels (crop below; the " +
+                     "centre by default, " + TextureImages.DetailTexelsText + " texels across the copy with the longest side), split the same way, never scaled. Alpha is " +
+                     "its own panel where the format stores it. A copy whose pixels are not read gets an empty panel saying why. " +
+                     "Labels are the row's own fields as 'key: value', also in the PNG's UTF-8 text (iTXt), with each panel's " +
+                     "place. A path's first row has images, unless the path has no copy to read (that row is its error): one entry per PNG with kind, part, parts, file, written, error, " +
+                     "replaced, replaced_same_bytes and replaced_note. Refused, before any copy is decoded, past " +
+                     TextureImageCaps.PngsText + " PNGs or " + TextureImageCaps.BytesText + " bytes of pixels (width x height x 4 of each PNG) per call.")]
+        public string? images { get; set; }
+
+        [Description("texture form, with images: the detail's region, {u, v, size, mip}: u and v its centre in UV, 0-1 " +
+                     "(default 0.5); size its side as a share of each copy's crop mip, over 0 up to 1 (default: " +
+                     TextureImages.DetailTexelsText + " texels across the copy with the longest side at its crop mip); mip the level cut (default 0; a copy " +
+                     "with fewer mips gives its last). Refused when a copy's region would not fit a " + TextureImages.FitText + " px PNG.")]
+        public TextureCropArg? crop { get; set; }
+
+        [Description("texture form, with images: \"native\" draws the overview at every copy's full size, for a person to " +
+                     "look at: its overview PNGs may pass " + TextureImages.FitText + " px, and go on into numbered PNGs. Default " +
+                     "(unset, echoed as \"fitted\"): the overview as images describes it.")]
+        public string? scale { get; set; }
+    }
+
+    /// <summary>The detail region as the caller gives it.</summary>
+    public sealed class TextureCropArg
+    {
+        public double? u { get; set; }
+        public double? v { get; set; }
+        public double? size { get; set; }
+        public int? mip { get; set; }
+    }
+
+    /// <summary>The mip levels project.mips asks for, ascending (mip 0 unset), or why it is refused.</summary>
+    static (TextureMips Mips, string? Error) ParseMips(AssetProject p)
+    {
+        if (p.mips is not { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } m) return (TextureMips.Top, null);
+        if (!p.pixels) return (TextureMips.Top, "error: project.mips needs project.pixels=true; it picks the mip levels whose pixel facts are given.");
+        if (m.ValueKind == JsonValueKind.String && m.GetString()!.Trim().Equals("all", StringComparison.OrdinalIgnoreCase))
+            return (new TextureMips(null), null);
+        if (m.ValueKind == JsonValueKind.Array && m.GetArrayLength() > 0
+            && m.EnumerateArray().All(e => e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out var level) && level >= 0))
+            return (new TextureMips(m.EnumerateArray().Select(e => e.GetInt32()).Distinct().Order().ToList()), null);
+        return (TextureMips.Top, $"error: project.mips={m.GetRawText()} is not a list of mip levels (0 or more, e.g. [0, 1]) or \"all\".");
+    }
+
+    /// <summary>Why the texture form's image members do not go together, or null.</summary>
+    static string? ImagesError(AssetProject p)
+    {
+        bool images = p.images is not null;
+        if (images && !p.pixels) return "error: project.images needs project.pixels=true; the images are drawn from the decoded pixels.";
+        if (p.crop is not null && !images) return "error: project.crop needs project.images; it moves the detail image's region.";
+        if (p.scale is not null && !images) return "error: project.scale needs project.images; it sizes the overview image.";
+        if (images && !Path.IsPathFullyQualified(p.images!.Trim()))
+            return $"error: project.images='{p.images}' is not an absolute folder path; pass one, e.g. 'D:/texture-images'.";
+        if (p.scale is not null && !p.scale.Trim().Equals("native", StringComparison.OrdinalIgnoreCase))
+            return $"error: project.scale='{p.scale}' is not a scale; the one scale is \"native\".";
+        if (p.crop is { } c && (c.u is < 0 or > 1 || c.v is < 0 or > 1 || c.size is <= 0 or > 1 || c.mip is < 0))
+            return "error: project.crop takes u and v from 0 to 1, size over 0 up to 1, and mip 0 or more.";
+        return null;
+    }
 
     /// <summary>The order's stamp for an artifact, or why it could not be read. What READING the order can throw, and
     /// nothing else: a held profile file, a denied read, an order with no active plugins; anything else is a bug.</summary>
@@ -397,7 +565,7 @@ public static class AssetTools
                 if (r.FormId is not null && r.Error is not null) { selectorNotes.Add($"formids '{r.FormId}': {r.Error}"); continue; }
                 // A bad explicit path stays a seed, so the walk answers it as its own error node.
                 paths.Add(r.RelPath);
-                // A formids= row's path is named by the root NPC's id, so a renumbering copy carries it.
+                // A formids= row's path is named by the root NPC's id, so it is keyed.
                 if (r.Slot is not null) keyed[r.RelPath] = r.FaceNote;
             }
         }
@@ -596,18 +764,69 @@ static class AssetWire
     internal static void AppendLinksNotRead(StringBuilder sb, string err) => sb.Append("  links: not read — ").Append(err).Append('\n');
 
     /// <summary>One file a mesh names, as both asset_status links= and nif_inspect's paths section print it: the kind,
-    /// where in the mesh (with the slot's name when asked and known), the string as stored, then the Data path with its
-    /// winner, ABSENT with the reason a hidden copy gives, or why the string names no Data path.</summary>
+    /// where in the mesh (with the slot table's label when asked), the string as stored, then the Data path with its
+    /// winner, ABSENT with the reason a hidden copy gives, or why the string names no Data path. A slot the shape's
+    /// shader never loads is "not read", never ABSENT. A FaceGen head's slot 6 says its string is not loaded and names
+    /// the keyed tint the face loads with its standing, or that no NPC in the order draws the head.</summary>
     internal static void AppendLink(StringBuilder sb, ResolvedNifLink l, bool slotName)
     {
         sb.Append("    ").Append(l.Link.Kind.Token()).Append(" — ").Append(l.Link.Where);
-        if (slotName && l.Link.SlotName is { } name) sb.Append(" (").Append(name).Append(')');
+        if (slotName && l.Link.Slot is { } slot) sb.Append(" (").Append(slot.Label).Append(')');
         sb.Append(": `").Append(l.Link.Raw).Append("`\n");
+        if (l.Link.Face is { } face) { AppendFaceTint(sb, l, face); return; }
         if (l.Link.Error is { } le) { sb.Append("      data path: none — ").Append(le).Append('\n'); return; }
-        sb.Append("      data path: ").Append(l.Link.DataPath).Append("  ")
-          .Append(l.Hit is { Exists: true, Winner: { } w } ? "WINS: " + Provider(w)
-                  : l.Hit?.Hidden is { } h ? "ABSENT — " + h.Sentence() : "ABSENT").Append('\n');
+        sb.Append("      data path: ").Append(l.Link.DataPath).Append("  ");
+        if (l.Hit is not { Exists: true, Winner: not null } && l.Link.Slot is { Read: SlotRead.NotRead })
+            sb.Append("not read — this shape's shader never loads the slot, and nothing provides it")
+              .Append(l.Hit?.Hidden is { } nh ? ": " + nh.Sentence() : "");
+        else AppendHitStanding(sb, l.Hit);
+        sb.Append('\n');
     }
+
+    /// <summary>A link's standing: its winner, or ABSENT with the reason a hidden copy gives.</summary>
+    static void AppendHitStanding(StringBuilder sb, AssetHit? hit)
+    {
+        if (hit is { Exists: true, Winner: { } w }) sb.Append("WINS: ").Append(Provider(w));
+        else sb.Append(hit?.Hidden is { } h ? "ABSENT — " + h.Sentence() : "ABSENT");
+    }
+
+    /// <summary>A FaceGen head's slot 6: the string's Data path (or why it names none), not loaded, then the keyed tint the
+    /// engine replaces it with at head attach, with its standing, or that no NPC in this order draws the head.</summary>
+    static void AppendFaceTint(StringBuilder sb, ResolvedNifLink l, FaceGenHeadKey face)
+    {
+        sb.Append("      data path: ").Append(l.Link.Error is { } le ? "none — " + le : l.Link.DataPath).Append("  ").Append(FaceTintNotLoaded).Append('\n');
+        sb.Append("      face tint: ").Append(face.Tint).Append("  ");
+        if (l.Head is { Drawn: false }) sb.Append(NoNpcDraws);
+        else
+        {
+            AppendHitStanding(sb, l.Hit);
+            if (l.Head is { Error: { } err }) sb.Append(" (").Append(DrawnUnread).Append(err).Append(')');
+        }
+        sb.Append('\n');
+    }
+
+    /// <summary>A head no NPC in the order draws, in place of its tint's standing.</summary>
+    internal const string NoNpcDraws = "no NPC in this order draws this head";
+
+    /// <summary>The lead of the reason whether an NPC draws a head was not read.</summary>
+    internal const string DrawnUnread = "whether an NPC in this order draws this head was not read — ";
+
+    /// <summary>A walk's note on the keyed tint it reached from a head: no NPC draws the head, or why that was not read.</summary>
+    internal static string? HeadNote(HeadDraw head)
+        => head is { Drawn: false } ? NoNpcDraws : head.Error is { } err ? DrawnUnread + err : null;
+
+    /// <summary>The links= and paths descriptions' sentence on a FaceGen head's slot 6.</summary>
+    internal const string FaceTintLinkWords =
+        "On a FaceGen head (facegeom\\<plugin>\\<00 FormID>.nif), a FaceTint shape's slot 6 is 'not loaded': the game replaces " +
+        "it with the tint at the head's own key, printed as 'face tint:' with that file's winner or ABSENT, or 'no NPC in " +
+        "this order draws this head' when the FormID's winner is no NPC, or an NPC that takes its traits from a template " +
+        "(drawn with the template root's head); where that could not be read (a plugin excluded as unreadable may hold the " +
+        "NPC, or the order's records did not read), the standing is followed by '(whether an NPC in this order draws this " +
+        "head was not read — <why>)'. A walk follows the face tint, not the string, and notes on the tint's node a head no " +
+        "NPC draws, or why that was not read.";
+
+    /// <summary>Why a head's slot-6 string has no standing: the engine draws the face with the tint at the head's key.</summary>
+    internal const string FaceTintNotLoaded = "not loaded — the game draws a FaceGen head with the tint at the head's own key (face tint, below)";
 
     /// <summary>The named provider's standing on this path, on a provider= call only.</summary>
     static void AppendStanding(StringBuilder sb, AssetStatusData d, AssetPathResult r)

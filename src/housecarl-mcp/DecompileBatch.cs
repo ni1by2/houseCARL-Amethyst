@@ -308,8 +308,8 @@ internal static class DecompileBatch
         internal bool AnyWritten => Rows.Any(d => d.Written.Count > 0);
     }
 
-    const string Losses = "known format losses (every decompiler): a parameter default is not in the .pex, so it survives only where a call in the same script omitted the argument — a parameter with no such call comes back with its default missing; comments/layout are gone (docstrings survive).";
-    const string OptimizerNote = "optimizer-compiled patterns detected (Caprica class) — source is correct; byte-identity vs the original .pex under the CK compiler is not expected.";
+    internal const string Losses = "known format losses (every decompiler): a parameter default is not in the .pex, so it survives only where a call in the same script omitted the argument — a parameter with no such call comes back with its default missing; comments/layout are gone (docstrings survive). houseCARL leaves out of a call's text the trailing arguments the .pex passes as a raw None, and counts them before the close paren, one None per argument (';/ +2 omitted: None, None /;'), so the call passes its shown arguments plus that count.";
+    internal const string OptimizerNote = "optimizer-compiled patterns detected (Caprica class) — byte-identity vs the original .pex under the CK compiler is not expected; a call comment such as ';/ +1 omitted: None /;' counts trailing arguments the .pex passes as a raw None, and does not say whether this script's source wrote them.";
     const string PartialMeaning = "a FAILED function is a loud comment block with its raw bytecode in the .psc, which will NOT compile as-is.";
     const string CutRows = "max_chars cuts only this listing: the counts above include the rows cut, and a cut row counted OK or PARTIAL was written; one not decompiled wrote nothing, or only part of its .psc files.";
 
@@ -381,16 +381,22 @@ internal static class DecompileBatch
 
     static string RenderJson(Answer a, bool countsOnly, int cap, (string Name, string Value)? lane)
     {
-        // The rows that fit the ceiling, judged on each row's own json; the document closes with the accounting either way.
-        var rowsJson = new List<string>();
-        int used = 0, room = Math.Max(cap - 4096, 0);
-        foreach (var d in countsOnly ? Array.Empty<Done>() : a.Rows)
-        {
-            var one = RowJson(d);
-            if (used + one.Length > room) break;
-            rowsJson.Add(one);
-            used += one.Length;
-        }
+        if (countsOnly) return RowsDocument(a, true, lane, Array.Empty<string>(), false, Counts(a, 0), everySentence: false);
+        // Every row when the uncut document fits; else a row is cut, and the rows that fit beside the document as
+        // written, cut and at the widest accounting, are listed.
+        var all = a.Rows.Select(RowJson).ToList();
+        var whole = RowsDocument(a, false, lane, all, false, Counts(a, all.Count), everySentence: false);
+        if (whole.Length <= cap) return whole;
+        var widest = TransportAccounting.Widest(a.Total, a.Rows.Count, a.Window, a.Notes.Count);
+        int fit = TransportAccounting.FitLeading(all, r => RowsDocument(a, false, lane, r, rowsCut: true, widest, everySentence: true).Length, cap);
+        return RowsDocument(a, false, lane, all.Take(fit).ToList(), fit < all.Count, Counts(a, fit), everySentence: false);
+    }
+
+    /// <summary>The json document over the rows given; <paramref name="everySentence"/> writes every advice member at
+    /// the counts given, the widest case the row fit measures.</summary>
+    static string RowsDocument(Answer a, bool countsOnly, (string Name, string Value)? lane, IReadOnlyList<string> rowsJson,
+                               bool rowsCut, TransportCounts counts, bool everySentence)
+    {
         using var ms = new MemoryStream();
         using (var w = new Utf8JsonWriter(ms))
         {
@@ -411,17 +417,16 @@ internal static class DecompileBatch
                 w.WriteEndArray();
             }
             w.WriteStartArray("notes");
-            foreach (var line in Tail(a, !countsOnly && rowsJson.Count < a.Rows.Count).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            foreach (var line in Tail(a, rowsCut).Split('\n', StringSplitOptions.RemoveEmptyEntries))
                 w.WriteStringValue(line.StartsWith("note: ", StringComparison.Ordinal) ? line[6..] : line);
             w.WriteEndArray();
-            var counts = Counts(a, rowsJson.Count);
             if (countsOnly) w.WriteNumber("total", a.Total);
             else TransportAccounting.WriteJson(w, counts);
             // The next page starts after the window, not after the rows listed; offset_note never sits beside it.
             // counts_only= gives the next page too, and nothing else of the accounting.
             if (!countsOnly || counts.Remaining > 0)
-                TransportAccounting.WritePageAdviceJson(w, counts with { Rendered = a.Rows.Count }, "script(s)");
-            if (counts.Remaining > 0 && lane is { } l) w.WriteString("next_" + l.Name, l.Value);
+                TransportAccounting.WritePageAdviceJson(w, counts with { Rendered = a.Rows.Count }, "script(s)", everySentence);
+            if ((everySentence || counts.Remaining > 0) && lane is { } l) w.WriteString("next_" + l.Name, l.Value);
             w.WriteEndObject();
         }
         return Encoding.UTF8.GetString(ms.ToArray());

@@ -31,8 +31,12 @@ public sealed record AssetPathResult(string RelPath, AssetHit? Hit, string? Erro
     public string? LinksError { get; init; }
 }
 
-/// <summary>One file a mesh names, with the load order's answer for its Data path; <see cref="Hit"/> is null when the string names no Data path.</summary>
-public sealed record ResolvedNifLink(NifLink Link, AssetHit? Hit);
+/// <summary>One file a mesh names, with the load order's answer for the Data path the site loads (<see cref="NifLink.Loads"/>);
+/// <see cref="Hit"/> is null when it names none. On a FaceGen head's slot 6, <see cref="Head"/> says whether an NPC draws the head.</summary>
+public sealed record ResolvedNifLink(NifLink Link, AssetHit? Hit, HeadDraw? Head = null);
+
+/// <summary>Whether an NPC in this order draws a FaceGen head, or, when the order's records could not be read, null and why.</summary>
+public readonly record struct HeadDraw(bool? Drawn, string? Error);
 
 /// <summary>One entry of <c>asset_status</c>'s <c>formids=</c> SELECT: the caller's raw token, the FormKey it parsed to, or the sentence to report instead. A malformed token is ONE error row, never a failed call.</summary>
 public sealed record FaceGenSeed(string Token, FormKey? Key, string? Error)
@@ -46,7 +50,7 @@ public sealed record FaceGenSeed(string Token, FormKey? Key, string? Error)
     }
 }
 
-/// <summary>The data behind housecarl_asset_status: one <see cref="AssetPathResult"/> per queried path, the build-level caveats that make an Exists=false answer provisional, what each <c>under=</c> selector had to say, the paging window (a negative <see cref="Total"/> means nothing paged), <see cref="Refusal"/>, the declared-cost or unknown-provider refusal under which nothing was resolved and no other member carries an answer, and the <see cref="Provider"/> every row is read against.</summary>
+/// <summary>The data behind housecarl_asset_status: one <see cref="AssetPathResult"/> per queried path, the build-level caveats that make an Exists=false answer provisional, what each <c>under=</c> selector had to say, the paging window (a negative <see cref="Total"/> means nothing paged), <see cref="Refusal"/>, the declared-cost or unknown-provider refusal under which nothing was resolved and no other member carries an answer, the <see cref="Provider"/> every row is read against, and on a texture-form call <see cref="Texture"/>, the copies each path's rows are written from.</summary>
 public sealed record AssetStatusData(
     IReadOnlyList<AssetPathResult> Results,
     IReadOnlyList<string> BsaFailures,
@@ -61,7 +65,8 @@ public sealed record AssetStatusData(
     int Limit = 0,
     string? Refusal = null,
     string? Provider = null,
-    IReadOnlyList<string>? Notes = null)
+    IReadOnlyList<string>? Notes = null,
+    TextureAnswer? Texture = null)
 {
     /// <summary>The call's own notes (an input given that this lane does not use), counted in the accounting's notes=.</summary>
     public int NoteCount => (SelectorNotes?.Count ?? 0) + (Notes?.Count ?? 0);
@@ -399,7 +404,7 @@ public sealed record SkyPatcherFolderOutcome(
 public sealed record NifProvider(string Name, string Kind, bool OffOrder = false, bool OwnerEnabled = false, AssetKind SourceKind = AssetKind.Loose)
 {
     /// <summary>The provenance line when these bytes came out of a copy the game is NOT loading, null for an in-order provider; a response that did not say so would read as what the game shows.</summary>
-    public string? Provenance => OffOrder ? WriteSentences.PlaceSourceOffOrder(Name, OwnerEnabled, SourceKind) : null;
+    public string? Provenance => OffOrder ? WriteSentences.SourceOffOrder(Name, OwnerEnabled, SourceKind) : null;
 
     /// <summary>The spelling every listing prints, through the one formatter the asset surface uses; the printed token is the token <c>source_provider=</c> accepts, so a caller can copy it back verbatim (#340).</summary>
     public string Text => HousecarlCore.AssetSourceSelection.Describe(Name, Kind);
@@ -430,6 +435,9 @@ public sealed record NifInspectData(
     /// <summary>On a formids= mesh that is a template root's, the face door's line naming it; null otherwise.</summary>
     public string? FaceNote { get; init; }
 
+    /// <summary>Whether the copy read is the VFS winner, not a loser or off-order copy source_provider= named.</summary>
+    public bool ReadIsWinner { get; init; }
+
     /// <summary>A paths= entry that is a file on disk, read as that file: no winner and no providers.</summary>
     public bool OnDisk { get; init; }
 
@@ -450,7 +458,11 @@ public sealed record NifInspectBatchData(
 /// <summary>A nif_set result's kind: the in-place consent prompt, a refusal (nothing written, unless a write landed and failed its size check), or a verified write.</summary>
 public enum NifSetState { Consent, Refused, Written }
 
-/// <summary>The data behind housecarl_nif_set: the VFS resolution joined to the verified write outcome, described by exactly one of <see cref="Report"/>, a named <see cref="Error"/> (nothing written, unless a write landed and failed its size check), and <see cref="NeedsAcknowledge"/>, the in-place first-touch consent prompt.</summary>
+/// <summary>What a default-lane nif_set did to the destination folder's own copy: none was there (or it held the same
+/// bytes), it was the copy edited, or another copy was edited and written over it.</summary>
+public enum NifFolderCopy { None, Edited, Replaced }
+
+/// <summary>The data behind housecarl_nif_set: the VFS resolution joined to the verified write outcome, in one of three states (<see cref="State"/>): written, with its <see cref="Report"/>; a named <see cref="Error"/> (nothing written, unless a write landed and failed its size check); or <see cref="NeedsAcknowledge"/>, the in-place first-touch consent prompt, which carries the report the write would land.</summary>
 public sealed record NifSetResult(
     string RelPath,
     NifProvider? Edited,
@@ -471,16 +483,24 @@ public sealed record NifSetResult(
     public static NifSetResult Fail(string error, IReadOnlyList<NifProvider>? providers = null, string profileName = "")
         => new("", null, providers ?? Array.Empty<NifProvider>(), false, null, error, false, null, false, false, null, null, null, Array.Empty<string>(), profileName);
 
-    public static NifSetResult NeedsAck(string prompt, NifProvider edited, IReadOnlyList<NifProvider> providers, string profileName)
-        => new("", edited, providers, false, null, null, true, prompt, true, false, null, null, null, Array.Empty<string>(), profileName);
+    /// <summary>The consent prompt, carrying the verified report the write would land, so the prompt shows what the save will change.</summary>
+    public static NifSetResult NeedsAck(string prompt, NifProvider edited, IReadOnlyList<NifProvider> providers, bool ambiguous, bool editedIsWinner,
+        HousecarlCore.NifSetReport report, IReadOnlyList<string> warnings, string profileName)
+        => OkInPlace("", edited, providers, ambiguous, editedIsWinner, report, null, warnings, profileName) with { NeedsAcknowledge = true, AckPrompt = prompt };
 
     /// <summary>Which of the three this result is; the tool's verdict and its render both branch on it.</summary>
     public NifSetState State => NeedsAcknowledge ? NifSetState.Consent
         : Report is null || Error is not null ? NifSetState.Refused
         : NifSetState.Written;
 
-    /// <summary>True when the edited mesh landed in a mod folder this call CREATED, which MO2 registers at the highest priority, so it out-ranks the current winner on enable while an into= folder has to be sorted above it.</summary>
+    /// <summary>True when the edited mesh landed in a mod folder this call CREATED, which MO2 registers at the highest priority, so it out-ranks the current winner on enable.</summary>
     public bool FreshFolder { get; init; }
+
+    /// <summary>The destination folder's standing in modlist.txt as the write resolved it; Disabled reads as "enable, then sort".</summary>
+    public ModFolderState FolderState { get; init; } = ModFolderState.Disabled;
+
+    /// <summary>Whether the destination folder has to be sorted above a loose winner in another mod, read from both slots in modlist.txt.</summary>
+    public StepNeed SortNeed { get; init; } = StepNeed.Yes;
 
     /// <summary>Whether <see cref="CurrentWinner"/> is MO2's overwrite folder — the TOP loose root, so neither enabling nor sorting takes the mesh off it and the only remedy is to move that copy.</summary>
     public bool WinnerIsOverwrite { get; init; }
@@ -495,13 +515,16 @@ public sealed record NifSetResult(
     /// "may merely be unscanned" hedge has a folder to point at; empty when every root read.</summary>
     public IReadOnlyList<string> RootFailures { get; init; } = Array.Empty<string>();
 
-    public static NifSetResult OkNewFolder(string rel, NifProvider edited, IReadOnlyList<NifProvider> providers, bool ambiguous,
+    /// <summary>On the default lane, what became of a copy the destination folder already held at this path.</summary>
+    public NifFolderCopy FolderCopy { get; init; }
+
+    public static NifSetResult OkNewFolder(string rel, NifProvider edited, IReadOnlyList<NifProvider> providers, bool ambiguous, bool editedIsWinner,
         HousecarlCore.NifSetReport report, string modFolder, bool freshFolder, string? winner, IReadOnlyList<string> warnings, string profileName)
-        => new(rel, edited, providers, ambiguous, report, null, false, null, false, true, modFolder, null, winner, warnings, profileName)
+        => new(rel, edited, providers, ambiguous, report, null, false, null, false, editedIsWinner, modFolder, null, winner, warnings, profileName)
             { FreshFolder = freshFolder };
 
     public static NifSetResult OkInPlace(string rel, NifProvider edited, IReadOnlyList<NifProvider> providers, bool ambiguous, bool editedIsWinner,
-        HousecarlCore.NifSetReport report, string inPlacePath, IReadOnlyList<string> warnings, string profileName)
+        HousecarlCore.NifSetReport report, string? inPlacePath, IReadOnlyList<string> warnings, string profileName)
         => new(rel, edited, providers, ambiguous, report, null, false, null, true, editedIsWinner, null, inPlacePath, null, warnings, profileName);
 }
 
@@ -534,6 +557,18 @@ public sealed record PlaceResult(string AssetPath, bool Placed, long Bytes, stri
     /// <summary>Whether <see cref="CurrentWinner"/> is a BSA or the game's Data folder, the bottom of the root list, so the placed loose copy beats either on enable at any priority and no sort is owed.</summary>
     public bool WinnerLosesOnEnable { get; init; }
 
+    /// <summary>The destination folder's standing in modlist.txt as the write resolved it; Disabled reads as "enable, then sort".</summary>
+    public ModFolderState FolderState { get; init; } = ModFolderState.Disabled;
+
+    /// <summary>Whether the destination folder has to be sorted above <see cref="CurrentWinner"/>, a loose winner in another mod, read from both slots in modlist.txt.</summary>
+    public StepNeed SortNeed { get; init; } = StepNeed.Yes;
+
+    /// <summary>What the write found at the destination file, from the swap itself, not from who wins the order.</summary>
+    public PriorFile Prior { get; init; }
+
+    /// <summary>Whether the file this row replaced was placed by an earlier row of the same call.</summary>
+    public bool ReplacedEarlierRow { get; init; }
+
     public static PlaceResult Fail(string assetPath, string error, string? currentWinner = null)
         => new(assetPath, false, 0, null, currentWinner, error);
 }
@@ -542,7 +577,7 @@ public sealed record PlaceResult(string AssetPath, bool Placed, long Bytes, stri
 public sealed record PlaceOutcome(
     IReadOnlyList<PlaceResult> Results, string? ModFolder, IReadOnlyList<string> Warnings, string? LeftoverFolder, string? Error)
 {
-    /// <summary>True when the files landed in a mod folder this call CREATED, which MO2 registers at the highest priority; an into= folder's priority is already fixed and has to be sorted, so the two lanes owe different instructions.</summary>
+    /// <summary>True when the files landed in a mod folder this call CREATED, which MO2 registers at the highest priority; an into= folder owes what its modlist.txt standing says.</summary>
     public bool FreshFolder { get; init; }
 
     /// <summary>The loose roots the batch's asset build could not walk or list, each named with the reason, so a row's

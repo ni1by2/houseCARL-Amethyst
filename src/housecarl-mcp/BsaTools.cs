@@ -173,6 +173,19 @@ public static class BsaTools
             var extractionTarget = scratch ?? target;
             var r = HousecarlCore.BsaArchive.Unpack(archive, extractionTarget, keep);
             if (!r.Ran) return ToolAnswer.Refusal("error: " + r.RunError + residue);   // archive couldn't be opened/read
+            if (r.Differing is { Count: > 0 } differing)
+            {
+                var refusal = new StringBuilder("error: ").Append(r.Raw).Append(residue);
+                refusal.Append("\n[!] already there (").Append(differing.Count).Append("):");
+                // bsa_extract takes no max_chars, so the cut names the count and no parameter to raise.
+                var room = RenderCap.For(Wire.DefaultMaxChars, 64);
+                int shown = 0;
+                while (shown < differing.Count
+                       && room.TryAppend(refusal, "\n  - " + differing[shown].Path + (differing[shown].Unreadable ? " (could not be read)" : "")))
+                    shown++;
+                if (shown < differing.Count) refusal.Append("\n  … [").Append(differing.Count - shown).Append(" more file(s) not shown]");
+                return ToolAnswer.Refusal(refusal.ToString());
+            }
             if (!r.Success)                                          // path-traversal refusal or a mid-extract error
                 return ToolAnswer.Refusal("extract FAILED: " + r.Raw + residue);
 
@@ -183,21 +196,28 @@ public static class BsaTools
                     .Select(staged =>
                     {
                         var rel = Path.GetRelativePath(scratch!, staged);
-                        var destination = BethesdaPath.Under(target, rel);
-                        AmethystStagingWrite.RegisterOutputPath(destination);
+                        var destination = LooseListings.OnDisk(target, rel);
                         return (staged, destination, "new_extracted_asset");
                     }).ToArray();
                 if (artifacts.Length == 0) return ToolAnswer.Served("archive contains no matching files; nothing was extracted.");
-                var pending = artifacts.Where(item =>
+                var pending = new List<(string staged, string destination, string role)>();
+                var conflicts = new List<string>();
+                foreach (var item in artifacts)
                 {
-                    if (!Path.Exists(item.destination)) return true;
-                    if (File.Exists(item.destination) &&
-                        File.ReadAllBytes(item.staged).AsSpan().SequenceEqual(File.ReadAllBytes(item.destination)))
-                        return false;
-                    throw new IOException($"'{item.destination}' already exists with different contents; extract into another folder");
-                }).ToArray();
-                if (pending.Length == 0) return ToolAnswer.Served("All matching files are already present byte-identical; nothing was extracted.");
+                    var link = new FileInfo(item.destination).LinkTarget;
+                    if (link is null && !Path.Exists(item.destination))
+                        pending.Add(item);
+                    else if (link is not null || !AtomicFile.HoldsFileBytes(item.destination, item.staged))
+                        conflicts.Add(item.destination);
+                }
+                if (conflicts.Count > 0)
+                {
+                    var listed = string.Join(", ", conflicts.Take(10));
+                    return ToolAnswer.Refusal($"error: {conflicts.Count} extraction destination(s) already exist with different contents or cannot be reused: {listed}. Extract into another folder." + residue);
+                }
+                if (pending.Count == 0) return ToolAnswer.Served("All matching files are already present byte-identical; nothing was extracted.");
                 AmethystStagingWrite.PublishActiveArtifactGroup(pending);
+                r = r with { Raw = $"extracted {pending.Count} file(s); {artifacts.Length - pending.Count} byte-identical file(s) already present." };
             }
 
             var sb = new StringBuilder();

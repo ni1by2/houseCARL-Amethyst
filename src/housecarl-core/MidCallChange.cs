@@ -72,7 +72,7 @@ public static class MidCallChange
         public void Dispose() { if (owns) Current.Value = null; }
     }
 
-    static string Key(string path) { try { return Path.GetFullPath(path); } catch { return path; } }
+    internal static string Key(string path) { try { return Path.GetFullPath(path); } catch { return path; } }
 
     static string Changed(Mark? m, string plugin)
     {
@@ -81,6 +81,9 @@ public static class MidCallChange
     }
 
     static bool WroteIt(Mark m, string path) { lock (m) return m.Written.Count > 0 && m.Written.Contains(Key(path)); }
+
+    /// <summary>The current call committed <paramref name="path"/>.</summary>
+    internal static bool Wrote(string path) => Current.Value is { } m && WroteIt(m, path);
 
     /// <summary>The call relies on one index build; null outside a call.</summary>
     internal static Build? Relied(string[] names, string[] paths, FileStamp[] stamps, IReadOnlyDictionary<string, int> byName)
@@ -119,6 +122,15 @@ public static class MidCallChange
         var now = FileStamp.Of(path);
         lock (m) if (m.Pinned.TryAdd(full, now) || m.Pinned[full] == now) return;
         throw new LoadOrderChangedMidCallException(Changed(m, name));
+    }
+
+    /// <summary>The refusal for a read open of <paramref name="path"/> that failed inside another call's commit of it,
+    /// marked on the call unless the call wrote that file itself.</summary>
+    internal static LoadOrderChangedMidCallException SwappedUnder(string path)
+    {
+        var m = Current.Value;
+        var name = Path.GetFileName(path);
+        return new LoadOrderChangedMidCallException(m is not null && WroteIt(m, path) ? name : Changed(m, name));
     }
 
     /// <summary>Check or pin <paramref name="path"/> as <see cref="PinOffOrder"/> does, then open it.</summary>

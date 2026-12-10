@@ -39,6 +39,7 @@ public sealed partial class LoadOrderService : IDisposable, IAssetHost, ICheckHo
     IReadOnlyList<string> _assetWarnings = Array.Empty<string>();   // discovery warnings from the asset build (e.g. a Skyrim.ini we couldn't find → base BSAs unscanned)
     IReadOnlyList<ActiveArchive> _activeArchives = Array.Empty<ActiveArchive>();   // active BSAs behind the current asset build (archive → owning plugin); swapped with _assetResolver
     IReadOnlyList<string> _enabledModsAtBuild = Array.Empty<string>();             // enabled mods behind the current asset build; the loader scan walks these mods' Root folders, from the same capture as the view rather than a second profile read
+    FileStamp[] _assetBuildStamps = Array.Empty<FileStamp>();                       // the profile baseline the current asset build was taken from
     // Freshness baselines are last-seen FileStamps compared by value; contract in docs/architecture/load-order-resolver.md.
     FileStamp[] _profileStamps = new FileStamp[ProfileFileNames.Length];   // per ProfileFileNames, recorded at each order build
     FileStamp _iniStamp;                                                   // ModOrganizer.ini (instance-mode profile-switch baseline)
@@ -224,18 +225,16 @@ public sealed partial class LoadOrderService : IDisposable, IAssetHost, ICheckHo
                             $"No active plugins resolved from the MO2 profile. ProfileDir='{_profileDir}', " +
                             $"ModsDir='{_modsDir}', DataDir='{_dataDir}'. {order.Warnings.Count} warning(s). Check " +
                             "HouseCarl config and that MO2 has written loadorder.txt/modlist.txt (a refresh/re-sort in MO2).");
-                    // A kept asset build must not be stranded by advancing the baseline here;
-                    // contract in docs/architecture/load-order-service.md.
-                    bool assetBuildIsBehind = _profileHeld is not null || _resolvedPaths.Count == 0;
                     var text = ReadInstanceText(RootsLocked(), order, out var discovery);
                     GameLanguage.Bind(text);
                     _resolver = LoadOrderResolver.Build(paths, ExplainPluginAbsence, Counters);
                     _text = text;
                     _resolvedPaths = paths;
-                    _profileRead = (order.Composition, discovery);
-                    _profileStamps = profileStamps;
+                    // An asset build kept across a hold drops here and the hold clears; any other drops on a stamp change in
+                    // PublishProfileReadLocked. Contract in docs/architecture/load-order-service.md.
+                    if (_profileHeld is not null) { InvalidateAssetResolver(); _profileHeld = null; }
+                    PublishProfileReadLocked(order, discovery, profileStamps);
                     _reResolvePending = false;                    // a full profile read: no put-off re-read is left
-                    if (assetBuildIsBehind) { InvalidateAssetResolver(); _profileHeld = null; }
                 }
                 else if (TryEnterRefreshLocked(call))
                 {
@@ -405,12 +404,16 @@ public sealed partial class LoadOrderService : IDisposable, IAssetHost, ICheckHo
                                                                  SkyPatcherDraft.Plan? draft, SkyPatcherOverlay.WarningSink? warnings)
         => _assetLayers.OpenSkyPatcherReplay(captured, view, session, out draftRefusal, draft, warnings);
 
+    // The face links for the checks area's facegen sweep.
+    Func<FormKey, FaceLink?> ICheckHost.FaceLinks(AssetCapture captured, LoadOrderResolver.IndexView view, LoadOrderResolver.OverlaySession session)
+        => _assetLayers.FaceLinks(captured, view, session);
+
     // The assets area's tool-facing surface; the bodies are in AssetLayers.cs and SkyPatcherReplay.cs.
     public AssetStatusData AssetStatus(IReadOnlyList<string> relPaths, IReadOnlyList<string>? under = null, int limit = 0, int offset = 0,
                                        IReadOnlyList<FaceGenSeed>? seeds = null, bool wholeSelection = false,
                                        string? provider = null, bool links = false, FaceSources? faceSources = null,
-                                       FileExclusion? exclude = null)
-        => _assetLayers.AssetStatus(relPaths, under, limit, offset, seeds, wholeSelection, provider, links, faceSources, exclude);
+                                       FileExclusion? exclude = null, TextureAsk? texture = null)
+        => _assetLayers.AssetStatus(relPaths, under, limit, offset, seeds, wholeSelection, provider, links, faceSources, exclude, texture);
     internal ScriptSelectionData SelectScripts(IReadOnlyList<string> relPaths, IReadOnlyList<string>? under, string? provider,
                                                FileExclusion? exclude = null)
         => _assetLayers.SelectScripts(relPaths, under, provider, exclude);
@@ -431,6 +434,7 @@ public sealed partial class LoadOrderService : IDisposable, IAssetHost, ICheckHo
                                             IReadOnlyList<FaceGenSeed>? seeds, FaceSources? faceSources, bool needView,
                                             FileExclusion? exclude = null)
         => _assetLayers.SelectMeshes(entries, under, provider, seeds, faceSources, needView, exclude);
+    internal AssetLayers.HeadDraws NewHeadDraws() => _assetLayers.NewHeadDraws();
     public (IReadOnlyDictionary<FormKey, NpcFaceAnswer>? Faces, string? Error) NpcFaces(IReadOnlyCollection<FormKey> keys, FaceSources? sources = null) => _assetLayers.NpcFaces(keys, sources);
     public FaceSources? IntoFaceSources(string? into) => _assetLayers.IntoFaceSources(into);
     public FaceSources? ProviderFaceSources(string? provider) => _assetLayers.ProviderFaceSources(provider);
@@ -734,6 +738,7 @@ public sealed partial class LoadOrderService : IDisposable, IAssetHost, ICheckHo
         _assetWarnings = discovery.Warnings.Concat(skipWarnings).ToList();
         _activeArchives = discovery.Archives;   // kept alongside the resolver: archive filename → owning plugin (native-pairing provenance)
         _enabledModsAtBuild = comp.EnabledMods; // same build: the mod set behind this resolver (native-pairing loader scan)
+        _assetBuildStamps = _profileStamps;     // the baseline of the read taken; unset (no match) when there was none
         return AssetResolver.Build(_overwriteDir, _modsDir, _dataDir, comp.EnabledMods, discovery.Archives, skip);
     }
 
@@ -761,6 +766,14 @@ public sealed partial class LoadOrderService : IDisposable, IAssetHost, ICheckHo
 
     /// <summary>Drop the asset resolver so the next asset query rebuilds it — the active mod/archive SET changed. Caller holds <see cref="_gate"/>.</summary>
     void InvalidateAssetResolver() { _assetResolver?.Dispose(); _assetResolver = null; }
+
+    /// <summary>Publish a profile read as the order's baseline; an asset build taken from any other read drops. Caller holds <see cref="_gate"/>.</summary>
+    void PublishProfileReadLocked(Mo2OrderResult order, ArchiveDiscoveryResult discovery, FileStamp[] stamps)
+    {
+        if (!_assetBuildStamps.AsSpan().SequenceEqual(stamps)) InvalidateAssetResolver();
+        _profileRead = (order.Composition, discovery);
+        _profileStamps = stamps;
+    }
 
     /// <summary>The Papyrus source folders this modlist ships, in MO2's own VFS precedence off <see cref="AssetResolver.LooseRoots"/>; best-effort, and a read that threw sets <c>Failed</c>.</summary>
     public (IReadOnlyList<PapyrusSourceRoot> Roots, string? GameDataSources, string? Warning, bool Failed) PapyrusSourceImportDirs()
@@ -1231,8 +1244,7 @@ public sealed partial class LoadOrderService : IDisposable, IAssetHost, ICheckHo
             _text = text;
             _resolvedPaths = paths;
             _order = order;
-            _profileRead = (order.Composition, discovery);
-            _profileStamps = profileStamps;
+            PublishProfileReadLocked(order, discovery, profileStamps);
             return true;
         }
         if (paths.Count > 0)
@@ -1243,8 +1255,7 @@ public sealed partial class LoadOrderService : IDisposable, IAssetHost, ICheckHo
             InvalidateAssetResolver();
             GameLanguage.Bind(_text = text);
             _order = order;
-            _profileRead = (order.Composition, discovery);
-            _profileStamps = profileStamps;
+            PublishProfileReadLocked(order, discovery, profileStamps);
             return true;
         }
         // paths.Count == 0 is almost certainly a transient mid-write read: keep the last good snapshot and do not advance.

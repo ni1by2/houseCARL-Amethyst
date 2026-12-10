@@ -1,4 +1,3 @@
-using Mutagen.Bethesda.Plugins.Assets;
 using Mutagen.Bethesda.Skyrim.Assets;
 
 namespace HousecarlCore;
@@ -8,7 +7,7 @@ public enum AssetLinkKind { Texture, Model }
 
 /// <summary>The one door from a path as a file names it (a NIF slot, or an ABSENT path the root hint maps) to the Data path the game opens:
 /// a leading <c>data\</c> dropped or the kind's root added, and a drive-rooted string mapped through its Data folder by
-/// Mutagen's link (docs/architecture/assets.md, From a link to a Data path).</summary>
+/// its final Data segment (docs/architecture/assets.md, From a link to a Data path).</summary>
 public static class AssetDataPath
 {
     /// <summary>The Data-relative path <paramref name="raw"/> names as a <paramref name="kind"/> link; throws
@@ -27,7 +26,9 @@ public static class AssetDataPath
         string? mapped, why;
         if (Path.IsPathRooted(path) || path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':')
         {
-            mapped = Rooted(path, kind);
+            var data = path.LastIndexOf(@"\data\", StringComparison.OrdinalIgnoreCase);
+            var tail = data < 0 ? null : path[(data + @"\data\".Length)..];
+            mapped = tail?.StartsWith(dir, StringComparison.OrdinalIgnoreCase) == true ? tail : null;
             why = $"a drive-rooted path names a Data path only through the last data folder in it, with {dir} right after that folder";
         }
         else
@@ -43,18 +44,6 @@ public static class AssetDataPath
             catch (ArgumentException) { why = "it has a '..' segment, or one of only dots or spaces"; }
         }
         throw new ArgumentException($"'{raw}' names no {kind.ToString().ToLowerInvariant()} Data path: {why}. Give the path from {dir} on, as it sits under Data.");
-    }
-
-    /// <summary>A drive-rooted string's Data path through Mutagen's link, which finds the game's Data folder inside it; null when it refuses.</summary>
-    static string? Rooted(string path, AssetLinkKind kind)
-    {
-        try
-        {
-            return kind == AssetLinkKind.Texture
-                ? new AssetLink<SkyrimTextureAssetType>(path).DataRelativePath.Path
-                : new AssetLink<SkyrimModelAssetType>(path).DataRelativePath.Path;
-        }
-        catch (Exception) { return null; }
     }
 
     /// <summary>A relative string's Data path: a leading <c>data\</c> is the Data folder, a folder named data deeper in is part of the path; null when nothing after a leading <c>data\</c> is under the root.</summary>

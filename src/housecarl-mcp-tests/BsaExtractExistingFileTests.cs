@@ -140,17 +140,17 @@ public sealed class BsaExtractExistingFileTests : IDisposable
         Assert.Equal(Theirs, File.ReadAllBytes(mine));
     }
 
-    // A write that fails leaves nothing at its path: the staged write's temp is blocked by a folder of its name.
+    // A directory occupying a file destination refuses extraction before any other file is written.
     [Fact]
     public void AFailedWriteLeavesNothingAtItsPath()
     {
-        Directory.CreateDirectory(At("scripts/main.pex") + ".houseCARL-tmp");
+        Directory.CreateDirectory(At("scripts/main.pex"));
 
         var r = Extract();
 
-        Assert.StartsWith("extract FAILED:", r);
-        Assert.False(File.Exists(At("scripts/main.pex")));
-        Assert.False(File.Exists(At("scripts/main.pex") + ".houseCARL-tmp"));
+        Assert.StartsWith("error:", r);
+        Assert.True(Directory.Exists(At("scripts/main.pex")));
+        Assert.False(File.Exists(At("scripts/helper.pex")));
     }
 
     // The list of files already there is cut at the answer's size, with the full count kept.

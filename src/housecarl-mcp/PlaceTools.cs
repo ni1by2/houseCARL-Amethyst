@@ -27,10 +27,10 @@ public static class PlaceTools
          "source= names one exact file.\n" +
          "Lane — patch= names the new mod folder | into= adds to an existing houseCARL patch folder.\n" +
          "Transport — format= | max_chars=.\n\n" +
-         "The write is atomic and originals are never touched. The placed copies do not win until you enable the " +
-         "mod in MO2, and the response says so. A new folder registers at MO2's highest priority, so enabling it is " +
-         "enough; an into= folder's priority is already fixed, so it must also be sorted above a loose winner in " +
-         "another mod. Neither folder beats a winner in MO2's overwrite folder, which no mod out-ranks: move or delete " +
+         "The write is atomic and the source copies are never touched; a file already at a destination in the folder " +
+         "is replaced (houseCARL keeps no backup) and its row says so. The placed copies win only from a folder enabled in " +
+         "MO2, and the response says which step, if any, is still owed. A new folder registers at MO2's highest priority, so enabling it is " +
+         "enough; an into= folder's response says, from its standing in MO2's list (unlisted ones register highest), whether it must still be enabled or sorted above a loose winner. Neither folder beats a winner in MO2's overwrite folder, which no mod out-ranks: move or delete " +
          "that copy.")]
     public static string Place(
         LoadOrderService svc,
@@ -39,7 +39,8 @@ public static class PlaceTools
                      "'<archive.bsa>' | '<Data-relative path>', source_provider?: 'SomeMod' | 'X - Textures.bsa' | '" +
                      AssetSourceChoice.WinnerToken + "' }, or \"@<absolute path>\" to read that same array from a " +
                      "JSON file. One destination is a set of one. A malformed member, or a formid member the NPC's " +
-                     "face names no one pair for (no pair, or several template roots), refuses the whole call and " +
+                     "face names no one pair for (no pair, or several roots: a leveled template, a SkyPatcher random " +
+                     "visual style), refuses the whole call and " +
                      "places nothing; a source that is ambiguous, absent or unreadable fails that member only, and " +
                      "the rest still place.")]
             JsonElement? assets = null,
@@ -49,7 +50,7 @@ public static class PlaceTools
             string? kind = null,
         [Description("Optional. Base name for the new houseCARL mod folder the files land in (default 'houseCARL_Assets'); auto-suffixed if taken, so a prior folder is never overwritten. Refused with into=.")]
             string? patch = null,
-        [Description("Optional. Filename of an existing houseCARL patch mod to place into instead of a fresh folder, to add to it across calls. Found by the plugin's filename even if its MO2 mod folder was renamed; when two patches share a filename, pass the mod-folder name instead (folder and plugin names need not match).")]
+        [Description("Optional. Filename of an existing houseCARL patch mod to place into instead of a fresh folder, to add to it across calls; a file it already holds at a placed path is replaced, and that row says so. Found by the plugin's filename even if its MO2 mod folder was renamed; when two patches share a filename, pass the mod-folder name instead (folder and plugin names need not match).")]
             string? into = null,
         [Description("Optional. 'text' (default) | 'json' (the same data, machine-readable, with the accounting and the enable-and-sort instruction in the document).")]
             string? format = null,
@@ -205,8 +206,8 @@ public static class PlaceTools
         };
     }
 
-    /// <summary>The one pair the face door names for <paramref name="fk"/>: its own, or its one template root's. No
-    /// pair, or a leveled template's several roots, is a named error.</summary>
+    /// <summary>The one pair the face door names for <paramref name="fk"/>: its own, or its one face root's. No pair,
+    /// or several roots (a leveled template's, a random visual style's list), is a named error.</summary>
     static FaceRoot? PairOf(FormKey fk, Func<FormKey, (NpcFaceAnswer? Face, string? Error)> faceOf, string where,
                             out string? error, out string? note)
     {
@@ -329,19 +330,23 @@ static class PlaceWire
         => $"the fresh folder at '{leftoverFolder}' holds a partial result — delete it or retry with into=.";
 
     /// <summary>The instruction a placement is incomplete without: written bytes do not win the VFS until the mod
-    /// is enabled, and on the into= lane sorted above the current winner. One home, because both transports carry
-    /// it verbatim. The five arms, and why the lane decides as much as contention does, are in
-    /// docs/architecture/assets.md. <paramref name="rendered"/> is how many rows reached the page, so a contended
+    /// is enabled and sits above the current winner. One home, because both transports carry it verbatim. Which of
+    /// the two the folder's modlist.txt standing still owes is in docs/architecture/assets.md. <paramref name="rendered"/> is how many rows reached the page, so a contended
     /// row max_chars cut is named as cut rather than pointed at with "listed above".</summary>
     internal static string EnableAndSort(PlaceOutcome o, string? modFolder, int rendered)
     {
-        bool anyContended = false, shownContended = false, anyOverwrite = false, shownOverwrite = false, anyLosesOnEnable = false;
+        if (AmethystSnapshotContext.Current is not null)
+            return $"Review '{modFolder}' in Amethyst, then Refresh and Deploy the selected profile. Check file winners after deployment.";
+        bool anyContended = false, shownContended = false, anyOutRanked = false, anyMaybe = false,
+             anyOverwrite = false, shownOverwrite = false, anyLosesOnEnable = false;
         int placedRows = 0, destinationRows = 0;
+        var state = ModFolderState.Disabled;
         for (int i = 0; i < o.Results.Count; i++)
         {
             var r = o.Results[i];
             if (!r.Placed) continue;
             placedRows++;
+            state = r.FolderState;
             if (r.CurrentWinner is null) continue;
             // A row the destination folder itself won owes no instruction: it keeps winning, so counting it as contention would ask for a sort above this folder.
             if (r.WinnerIsDestination) { destinationRows++; continue; }
@@ -349,7 +354,10 @@ static class PlaceWire
             if (r.WinnerIsOverwrite) { anyOverwrite = true; if (i < rendered) shownOverwrite = true; continue; }
             // A BSA or Data winner loses to any enabled mod's loose copy, so it owes no sort on either lane.
             if (r.WinnerLosesOnEnable) { anyLosesOnEnable = true; continue; }
+            // A loose winner the folder already sits above owes no sort; the folder's modlist.txt slot says which.
+            if (r.SortNeed == StepNeed.No) { anyOutRanked = true; continue; }
             anyContended = true;
+            anyMaybe |= r.SortNeed == StepNeed.Maybe;
             if (i < rendered) shownContended = true;
         }
         var folder = modFolder ?? "(the new folder)";
@@ -358,14 +366,30 @@ static class PlaceWire
             return "the placed file(s) went into '" + folder + "', which already provided these path(s) and already "
                  + "wins the VFS for them — it is enabled, so there is nothing to enable or sort (sort it above any "
                  + "mod you later add that also provides them).";
-        var sort = anyContended
-            ? (o.FreshFolder
-                ? ". MO2 registers a folder it has not seen at the highest priority, so once enabled the placed copy " +
-                  "out-ranks the current winner(s) with no sorting (sort it above any mod you later add that also provides these path(s))."
-                : shownContended
-                    ? " and SORT it (left pane) ABOVE the current winner(s) listed above. Only then does the placed copy win."
-                    : " and SORT it (left pane) ABOVE the current winner(s) — max_chars cut the row(s) naming them from " +
-                      "this render, so raise max_chars and re-read to see which. Only then does the placed copy win.")
+        bool unseen = o.FreshFolder || state == ModFolderState.Unlisted;
+        var enableNeed = unseen ? StepNeed.Yes : ModListStanding.EnableFor(state);
+        // An enabled folder that already out-ranks every other provider owes nothing.
+        if (enableNeed == StepNeed.No && !anyContended && !anyOverwrite)
+            return "the placed file(s) went into '" + folder + "', which is enabled and already out-ranks every other "
+                 + "provider of these path(s), so they win once MO2 picks up the new files (" + WriteSentences.MoRefresh
+                 + ") — nothing to enable or sort (sort it above any mod you later add that also provides them).";
+        var sort = unseen && (anyContended || anyOutRanked)
+            ? ". MO2 registers a folder it has not seen at the highest priority, so once enabled the placed copy " +
+              "out-ranks the current winner(s) with no sorting (sort it above any mod you later add that also provides these path(s))."
+            : anyContended
+                ? (enableNeed == StepNeed.No ? ". SORT it" : " and SORT it")
+                  + (shownContended
+                        // A row the folder already out-ranks says so itself, so a mixed batch points at the rows that say to sort.
+                        ? " (left pane) ABOVE " + (anyOutRanked ? "each current winner listed above whose row says to sort it" : "the current winner(s) listed above")
+                        : " (left pane) ABOVE the current winner(s) — max_chars cut the row(s) naming them from " +
+                          "this render, so raise max_chars and re-read to see which")
+                  + (anyMaybe ? ", where it sits below them (houseCARL could not read its slot in modlist.txt)" : "")
+                  + ". Only then does the placed copy win."
+            : anyOutRanked
+                ? (enableNeed == StepNeed.No
+                    ? ", and it already sits ABOVE the loose current winner(s) in the left pane."
+                    : ". It already sits ABOVE the current winner(s) in the left pane, so once enabled the placed copy wins with no " +
+                      "sorting (sort it above any mod you later add that also provides these path(s)).")
             : anyOverwrite
                 ? "."
                 : anyLosesOnEnable
@@ -378,8 +402,10 @@ static class PlaceWire
                   + (shownOverwrite
                         ? "each path whose winner reads 'overwrite (loose)' above."
                         : "the path(s) it wins — max_chars cut the row(s) naming them from this render, so raise max_chars and re-read to see which.");
-        return "IMPORTANT — \"wrote it\" is not \"it wins\": the placed file(s) do NOT win the VFS yet. Enable the mod '"
-             + folder + "' in MO2" + sort;
+        var enable = enableNeed == StepNeed.No
+            ? "'" + folder + "' is enabled already"
+            : "E" + WriteSentences.EnableFolder(enableNeed, "the mod '" + folder + "'")[1..];
+        return "IMPORTANT — \"wrote it\" is not \"it wins\": the placed file(s) do NOT win the VFS yet. " + enable + sort;
     }
 
     static void AppendResult(StringBuilder sb, PlaceResult r, string? modFolder, bool freshFolder, bool poleWithheld,
@@ -400,9 +426,19 @@ static class PlaceWire
         // Bytes served out of a mod MO2 does not load look like any other placement, so say so on their own line.
         if (r.SourceOffOrderProvider is { } offOrder)
             sb.Append("        ").Append(WriteSentences.PlaceSourceOffOrder(offOrder, r.SourceOffOrderOwnerEnabled, r.SourceOffOrderKind)).Append('\n');
+        // A file the write found at the destination is said from the swap, not from who wins the order.
+        if (PriorLine(r) is { } prior) sb.Append("        ").Append(prior).Append('\n');
         // Name the destination folder rather than "the mod": the off-order line above can put a SECOND mod in scope.
         sb.Append("        ").Append(WinnerLine(r, modFolder, freshFolder)).Append('\n');
     }
+
+    /// <summary>What was at the destination file before this row wrote it, or null for nothing; one home, because the json twin's <c>replaced_note</c> says exactly this.</summary>
+    internal static string? PriorLine(PlaceResult r) => r.Prior switch
+    {
+        PriorFile.SameBytes => WriteSentences.Twins.FileSameBytes,
+        PriorFile.Replaced => r.ReplacedEarlierRow ? WriteSentences.Twins.FileReplacedEarlierRow : WriteSentences.Twins.FileReplacedOwnFolder,
+        _ => null,
+    };
 
     /// <summary>What this destination's current VFS winner means for the caller, in five arms
     /// (docs/architecture/assets.md). One home, because the json twin's <c>winner_note</c> says exactly this.</summary>
@@ -412,23 +448,32 @@ static class PlaceWire
         if (r.CurrentWinner is null)
             return $"nothing else provides this path — once '{folder}' is enabled, the placed copy wins";
         if (r.WinnerIsDestination)
-            return $"'{folder}' already provided this path — the placed copy replaces its own earlier copy and keeps winning";
+            return $"'{folder}' already provided this path, so the placed copy keeps winning";
         if (r.WinnerIsOverwrite)
             return $"currently wins the VFS: {r.CurrentWinner} — MO2's overwrite folder is ABOVE every mod, so no enable "
                  + $"and no sort out-ranks it; move or delete the overwrite copy of this path, then '{folder}' wins";
         if (r.WinnerLosesOnEnable)
             return $"currently wins the VFS: {r.CurrentWinner} — a loose file in an enabled mod beats it at any priority, "
-                 + $"so once '{folder}' is enabled the placed copy wins";
-        return freshFolder
-            ? $"currently wins the VFS: {r.CurrentWinner} — a folder MO2 has not seen registers at the highest priority, so '{folder}' out-ranks it once enabled"
-            : $"currently wins the VFS: {r.CurrentWinner} — sort '{folder}' ABOVE it";
+                 + (r.FolderState == ModFolderState.Enabled
+                     ? $"and '{folder}' is enabled, so the placed copy wins once MO2 picks up the new file ({WriteSentences.MoRefresh})"
+                     : $"so once '{folder}' is enabled the placed copy wins");
+        if (r.FolderState == ModFolderState.Unlisted)
+            return $"currently wins the VFS: {r.CurrentWinner} — a folder MO2 has not seen registers at the highest priority, so '{folder}' out-ranks it once enabled";
+        return r.SortNeed switch
+        {
+            StepNeed.No => r.FolderState == ModFolderState.Enabled
+                ? $"currently wins the VFS: {r.CurrentWinner} — '{folder}' is enabled and already sits ABOVE it, so the placed copy wins once MO2 picks up the new file ({WriteSentences.MoRefresh})"
+                : $"currently wins the VFS: {r.CurrentWinner} — '{folder}' already sits ABOVE it, so the placed copy wins once '{folder}' is enabled",
+            StepNeed.Maybe => $"currently wins the VFS: {r.CurrentWinner} — sort '{folder}' ABOVE it if it sits below it",
+            _ => $"currently wins the VFS: {r.CurrentWinner} — sort '{folder}' ABOVE it",
+        };
     }
 }
 
 /// <summary>One destination off the wire: a FormID (+ optional slot) or a Data-relative path, plus the optional per-member source and pole; either pole may be given once for the whole set.</summary>
 public sealed record PlaceTarget
 {
-    [JsonPropertyName("formid"), Description("The NPC's FormID 'XXXXXX:Plugin.esp'; houseCARL places the FaceGen pair its face is drawn from (a Traits-templated NPC's root's), so the NPC is read from the active order or the into= patch (a clone copy wrote there places before it is enabled); place any other not-yet-enabled NPC's file by path. Provide this or path.")]
+    [JsonPropertyName("formid"), Description("The NPC's FormID 'XXXXXX:Plugin.esp'; houseCARL places the FaceGen pair its face is drawn from (a Traits-templated NPC's root's, or the NPC's a SkyPatcher visual-style line draws it from), so the NPC is read from the active order or the into= patch (a clone copy wrote there places before it is enabled); place any other not-yet-enabled NPC's file by path. Provide this or path.")]
     public string? Formid { get; init; }
 
     [JsonPropertyName("kind"), Description("With formid: 'mesh' (head .nif) or 'tint' (face .dds). Omit to take the call's kind=, or both if that is omitted too. Ignored with path.")]

@@ -149,13 +149,12 @@ public sealed class NifInspectRenderTests
 
     // probe: "named slots render as 'tex[N] (Name)' and an undetermined slot stays bare 'tex[N]'"
     [Fact]
-    public void NamedSlotsRenderWithTheirNameAndAnUndeterminedSlotStaysBare()
+    public void NamedSlotsRenderWithTheirNameAndAnUndeterminedSlotIsLabelled()
     {
         var text = Render(FakeData(SkMesh, null), new[] { "shader", "shapes" });
         Assert.Contains("tex[2] (SoftLighting): ", text);
         Assert.Contains("tex[7] (Specular): ", text);
-        Assert.Contains("tex[4]: ", text);
-        Assert.DoesNotContain("tex[4] (", text);
+        Assert.Contains("tex[4] (", text);
     }
 
     // probe: "the unread values are NAMED on the wire, and none of them printed as its constant"

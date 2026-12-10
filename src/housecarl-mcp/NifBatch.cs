@@ -18,7 +18,7 @@ internal static class NifBatch
 
     const string Noun = "mesh(es)";
 
-    /// <summary>The columns every row carries, in order, in the manifest and on each format=json row.</summary>
+    /// <summary>The columns in order, on each format=json row and in the manifest, where a key only some rows carry (error) is marked.</summary>
     internal static readonly string[] RowSchema =
     {
         "path", "on_disk", "disk_note", "formid", "face_note", "status", "read_from", "providers", "ambiguous", "absent",
@@ -27,10 +27,10 @@ internal static class NifBatch
     };
 
     /// <summary>The call's view and the policy each row is read under.</summary>
-    sealed record Ctx(Call C, MeshSelectionData Sel, string Provider, string Source, string Profile, string? ModsRoot)
+    sealed record Ctx(Call C, MeshSelectionData Sel, string Provider, string Source, string Profile, string? ModsRoot, AssetLayers.HeadDraws? Heads)
     {
         internal NifInspectData Read(MeshRow r) =>
-            AssetLayers.InspectMesh(Sel.Captured?.View, ModsRoot, r, Source.Length > 0 ? Source : null, C.Want.Contains("paths"));
+            AssetLayers.InspectMesh(Sel.Captured?.View, ModsRoot, r, Source.Length > 0 ? Source : null, Heads);
 
         /// <summary>A mesh the provider= walk matched whose winner, not <see cref="Provider"/>'s copy, was chosen.</summary>
         internal bool WonElsewhere(MeshRow r, NifInspectData d) =>
@@ -52,7 +52,8 @@ internal static class NifBatch
         // The capture's mods root; a call with no capture reads only files on disk, and takes the roots' when configured.
         var modsRoot = sel.Captured is { } captured ? captured.ModsRootOrNull
                        : svc.ConfigPromptOrNull() is null ? svc.ModsRootOrNull : null;
-        var ctx = new Ctx(c, sel, provider, source, sel.Captured?.ProfileName ?? svc.ProfileName, modsRoot);
+        using var heads = c.Want.Contains("paths") ? svc.NewHeadDraws() : null;
+        var ctx = new Ctx(c, sel, provider, source, sel.Captured?.ProfileName ?? svc.ProfileName, modsRoot, heads);
 
         var notes = new List<string>(sel.Notes);
         if (sel.NotMeshes > 0)
@@ -64,10 +65,11 @@ internal static class NifBatch
         if (source.Length > 0 && c.Entries.Any(e => e.OnDisk))
             notes.Add("source_provider= picks whose copy of a Data path is read; a file on disk is read as itself.");
 
+        var window = c.Window.Apply(sel.Rows);
+        heads?.Expect((c.CountsOnly || c.ToFile is not null ? sel.Rows : window).Where(r => !r.OnDisk).Select(r => r.Path));
         if (c.CountsOnly) return Census(ctx, notes);
         if (c.ToFile is { } toFile) return ToFile(svc, ctx, notes, toFile);
 
-        var window = c.Window.Apply(sel.Rows);
         var results = window.Select(ctx.Read).ToList();
         AddWonElsewhere(ctx, notes, results.Where((d, i) => ctx.WonElsewhere(window[i], d)).Count());
         return ToolAnswer.Served(c.Json ? InlineJson(svc, ctx, window, results, notes) : InlineText(svc, ctx, window, results, notes));
@@ -122,31 +124,35 @@ internal static class NifBatch
     {
         var c = ctx.C;
         int total = ctx.Sel.Rows.Count;
-        // The rows that fit the ceiling, judged on each row's own json; the document closes with the accounting either way.
-        var rowsJson = new List<string>();
-        int used = 0, room = Math.Max(c.Cap - 4096 - notes.Sum(n => n.Length + 8), 0);
-        for (int i = 0; i < results.Count; i++)
-        {
-            var one = RowJson(window[i], results[i], c.Want);
-            if (used + one.Length > room) break;
-            rowsJson.Add(one);
-            used += one.Length;
-        }
-        SpillState? spill = rowsJson.Count < results.Count ? Spill(svc, ctx, window, results, notes) : null;
-        var counts = TransportAccounting.Tally(total, results.Count, rowsJson.Count, c.Window, notes.Count);
-        return Document(ctx, notes, w =>
+        var rows = results.Select((d, i) => RowJson(window[i], d, c.Want)).ToList();
+        var whole = RowsDocument(ctx, notes, rows, TransportAccounting.Tally(total, results.Count, rows.Count, c.Window, notes.Count),
+                                 null, everySentence: false);
+        // An empty window has no row to cut, so it is never spilled.
+        if (whole.Length <= c.Cap || rows.Count == 0) return whole;
+        // Else a row is cut, so the window spills, and the rows that fit beside the document as written with its spill
+        // state, at the widest accounting and every advice member, are listed.
+        var spill = Spill(svc, ctx, window, results, notes);
+        var widest = TransportAccounting.Widest(total, results.Count, c.Window, notes.Count);
+        int fit = TransportAccounting.FitLeading(rows, r => RowsDocument(ctx, notes, r, widest, spill, everySentence: true).Length, c.Cap);
+        var counts = TransportAccounting.Tally(total, results.Count, fit, c.Window, notes.Count);
+        return RowsDocument(ctx, notes, rows.Take(fit).ToList(), counts, spill, everySentence: false);
+    }
+
+    /// <summary>The inline json document: the rows given, then the accounting, its advice and the spill state.</summary>
+    static string RowsDocument(Ctx ctx, List<string> notes, IReadOnlyList<string> rows, TransportCounts counts, SpillState? spill,
+                               bool everySentence) =>
+        Document(ctx, notes, w =>
         {
             w.WritePropertyName("rows");
             w.WriteStartArray();
-            foreach (var r in rowsJson) w.WriteRawValue(r, skipInputValidation: true);
+            foreach (var r in rows) w.WriteRawValue(r, skipInputValidation: true);
             w.WriteEndArray();
         }, w =>
         {
             TransportAccounting.WriteJson(w, counts);
-            TransportAccounting.WritePageAdviceJson(w, counts, Noun);
+            TransportAccounting.WritePageAdviceJson(w, counts, Noun, everySentence);
             if (spill is not null) Artifacts.WriteSpillStateJson(w, spill);
         });
-    }
 
     /// <summary>The window, written whole to the results directory: the spill a cut answer names.</summary>
     static SpillState Spill(LoadOrderService svc, Ctx ctx, IReadOnlyList<MeshRow> window, List<NifInspectData> results, List<string> notes)
@@ -313,7 +319,7 @@ internal static class NifBatch
         return Encoding.UTF8.GetString(ms.ToArray());
     }
 
-    static string RowJson(MeshRow row, NifInspectData d, HashSet<string> want)
+    internal static string RowJson(MeshRow row, NifInspectData d, HashSet<string> want)
     {
         using var ms = new MemoryStream();
         using (var w = new Utf8JsonWriter(ms, JsonTextEncoder.OneLine)) Row(w, row, d, want);
