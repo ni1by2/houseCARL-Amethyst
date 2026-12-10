@@ -16,6 +16,20 @@ public sealed record DecodedImage(int Slice, int Mip, int Width, int Height, byt
 
 public static class TextureDecode
 {
+    public const long MaxSourceBytes = 256L * 1024 * 1024;
+    const long MaxDecodeWorkingBytes = 512L * 1024 * 1024;
+
+    public static string? Refusal(TextureHeader h)
+    {
+        if (HeaderRefusal(h) is { } reason) return reason;
+        if (h.Bytes > MaxSourceBytes) return $"The DDS exceeds the {MaxSourceBytes:N0}-byte pixel input limit.";
+        // Allow room for the decoder's intermediate blocks, the RGBA buffer, and one render conversion.
+        int bytesPerPixel = h.Format is "BC6H_UF16" or "BC6H_SF16" or "R16G16B16A16_FLOAT" or "R16G16B16A16_UNORM" ? 32 : 12;
+        return (long)h.Width * h.Height * bytesPerPixel > MaxDecodeWorkingBytes
+            ? $"Decoding the largest mip would exceed the {MaxDecodeWorkingBytes:N0}-byte working limit."
+            : null;
+    }
+
     /// <summary>The formats whose decode matched texconv's on the dev instance's files, every mip, within the tolerance
     /// DevInstanceTextureDecodeTests holds per format (R26). Pixel work on any other format is refused.</summary>
     public static readonly IReadOnlySet<string> DecodeVerified = new HashSet<string>
@@ -28,7 +42,7 @@ public static class TextureDecode
     /// <summary>Why this texture's pixels are not read, as one sentence; null when they can be. Past the decode list, a
     /// shape Direct3D 11 would not load (a side over 16,384, more mips than reach 1×1, a BC side not a multiple of 4) is
     /// refused rather than decoded as no game would.</summary>
-    public static string? Refusal(TextureHeader h)
+    public static string? HeaderRefusal(TextureHeader h)
     {
         if (h.HeaderKind is null) return "It is not a DDS texture, so it has no pixels to read.";
         if (h.Format is not { } format || !DecodeVerified.Contains(format))

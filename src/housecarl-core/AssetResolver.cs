@@ -254,12 +254,12 @@ public sealed class AssetResolver : IDisposable
     /// <summary>The ONE precedence resolution both <see cref="Resolve"/> and <see cref="ResolveForPlacement"/> ride,
     /// so the two cannot drift. Each provider comes back with its concrete on-disk descriptor, winner first, and the
     /// loose copies MO2 hides, which provide nothing.</summary>
-    (List<PlacementSource> Sources, HiddenCopies? Hidden) ResolveProviders(string rel, Snapshot snap, LooseListings listings)
+    (List<PlacementSource> Sources, HiddenCopies? Hidden) ResolveProviders(string rel, Snapshot snap, LooseListings listings, string? stagedLoosePath = null)
     {
         if (rel.Length == 0) return ([], null);
         if (_savedSnapshot is { } saved)
         {
-            var recorded = saved.ResolveAssets(rel).ToList();
+            var recorded = saved.ResolveAssets(rel, stagedLoosePath).ToList();
             // The snapshot preserves managed contender precedence while filtering inactive plugin bindings.
             // Add vanilla archives in the engine order captured from effective Skyrim.ini and plugin state.
             foreach (var archive in _archives.Where(a => string.Equals(a.OwningMod, "Data", StringComparison.Ordinal)))
@@ -326,10 +326,10 @@ public sealed class AssetResolver : IDisposable
     /// <summary>Resolve one Data-relative asset path to its concrete on-disk sources for placement: exactly one source is an unambiguous copy to re-assert.</summary>
     public PlacementResolution ResolveForPlacement(string relPath) { var (snap, listings) = BeginPass(); return ResolveForPlacement(relPath, snap, listings); }
 
-    internal PlacementResolution ResolveForPlacement(string relPath, Snapshot snap, LooseListings listings)
+    internal PlacementResolution ResolveForPlacement(string relPath, Snapshot snap, LooseListings listings, string? stagedLoosePath = null)
     {
         var rel = NormalizeQueryPath(relPath);
-        var (sources, hidden) = ResolveProviders(rel, snap, listings);
+        var (sources, hidden) = ResolveProviders(rel, snap, listings, stagedLoosePath);
         return new PlacementResolution(rel, sources, sources.Count > 1, snap.Failures.Count > 0 || !snap.RootFailures.IsEmpty || _savedSnapshot?.Provenance.VanillaArchivesOmitted == true, hidden) { ProviderNames = _savedSnapshot?.ProviderNames };
     }
 
@@ -560,18 +560,27 @@ public sealed class AssetResolver : IDisposable
     public static (byte[]? Bytes, string? Error) ReadPlacementSource(PlacementSource source)
         => ReadPlacementSource(source, new ArchiveReader());
 
-    static (byte[]? Bytes, string? Error) ReadPlacementSource(PlacementSource s, ArchiveReader reader)
+    static (byte[]? Bytes, string? Error) ReadPlacementSource(PlacementSource s, ArchiveReader reader, long maxBytes = long.MaxValue)
     {
             if (s.Kind == AssetKind.Loose)
             {
                 var p = s.LooseFilePath;
                 if (p is null || !File.Exists(p)) return (null, $"the resolved loose source '{p}' is no longer on disk");
-                try { return (File.ReadAllBytes(p), null); }
+                try
+                {
+                    if (maxBytes == long.MaxValue) return (File.ReadAllBytes(p), null);
+                    using var file = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                    if (file.Length > maxBytes) return (null, $"'{p}' exceeds the {maxBytes:N0}-byte read limit");
+                    var data = new byte[file.Length];
+                    file.ReadExactly(data);
+                    if (file.ReadByte() != -1) return (null, $"'{p}' grew during the read; retry");
+                    return (data, null);
+                }
                 catch (Exception ex) { return (null, $"could not read resolved source '{p}': {ex.Message}"); }
             }
             try
             {
-                var b = s.ArchivePath is null ? null : reader.ReadEntry(s.ArchivePath, s.EntryPath);
+                var b = s.ArchivePath is null ? null : reader.ReadEntry(s.ArchivePath, s.EntryPath, maxBytes);
                 return b is null ? (null, $"entry '{s.EntryPath}' not found inside '{Path.GetFileName(s.ArchivePath ?? "?")}'") : (b, null);
             }
             catch (Exception ex) { return (null, $"could not read archive '{Path.GetFileName(s.ArchivePath ?? "?")}': {ex.Message}"); }
@@ -595,10 +604,8 @@ public sealed class AssetResolver : IDisposable
         internal int FolderListsRead => _a.FolderListsRead;
 
         /// <summary>The bytes of one resolved provider, loose or packed, or the sentence saying why they could not be read.</summary>
-        public (byte[]? Bytes, string? Error) ReadSource(PlacementSource s)
-        {
-            return ReadPlacementSource(s, _a);
-        }
+        public (byte[]? Bytes, string? Error) ReadSource(PlacementSource s, long maxBytes = long.MaxValue)
+            => ReadPlacementSource(s, _a, maxBytes);
 
         /// <summary>One entry's bytes out of the archive at <paramref name="archivePath"/>, in the order or not; null when
         /// the archive does not hold it; THROWS when the archive cannot be read.</summary>
@@ -623,6 +630,8 @@ public sealed class AssetResolver : IDisposable
         public IReadOnlyCollection<string>? LooseRootFiles(string rootName) => _r.LooseRootFiles(rootName, _s, _l);
 
         public PlacementResolution ResolveForPlacement(string relPath) => _r.ResolveForPlacement(relPath, _s, _l);
+        public PlacementResolution ResolveForStagedPlacement(string relPath, string stagedLoosePath)
+            => _r.ResolveForPlacement(relPath, _s, _l, stagedLoosePath);
 
         /// <summary>The off-order source lane — see <see cref="AssetResolver.TryResolveOffOrderProvider(string?, string)"/>.
         /// Deliberately NOT pinned to this view's build: an off-order folder contributes to no build. An ENABLED

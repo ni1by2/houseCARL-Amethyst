@@ -151,7 +151,7 @@ internal sealed class TextureCopyReader(AssetResolver.AssetView view, TextureAsk
             for (int i = 0; i < reads.Count; i++)
             {
                 var r = reads[i];
-                if (r.Hash is not null || r.Header is null || r.Source.LooseFilePath is not { } file) continue;
+                if (r.Hash is not null || r.Header is null || r.Header.Bytes > TextureDecode.MaxSourceBytes || r.Source.LooseFilePath is not { } file) continue;
                 if (!reads.Where((o, j) => j != i && o.Header?.Bytes == r.Header.Bytes).Any()) continue;
                 try { reads[i] = r with { Hash = HashFile(file) }; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -189,21 +189,24 @@ internal sealed class TextureCopyReader(AssetResolver.AssetView view, TextureAsk
     /// before the next copy.</summary>
     CopyRead ReadOne(string path, PlacementSource s, bool identity, bool whole, Action<DecodedImage>? draw = null)
     {
-        if (s.Kind == AssetKind.Loose && !whole)
+        if (s.Kind == AssetKind.Loose)
         {
             try
             {
                 using var fs = new FileStream(s.LooseFilePath!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 var head = new byte[TextureHeader.HeadLength];
                 int n = fs.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
-                return new CopyRead(s, TextureHeader.Read(head.AsSpan(0, n), fs.Length), null, null);
+                var header = TextureHeader.Read(head.AsSpan(0, n), fs.Length);
+                if (!whole) return new CopyRead(s, header, null, null);
+                if (TextureDecode.Refusal(header) is { } reason)
+                    return new CopyRead(s, header, null, null) { PixelError = reason };
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 return new CopyRead(s, null, null, $"could not read '{s.ProviderName}''s copy of '{path}': {Guard.Flatten(ex.Message)}");
             }
         }
-        var (bytes, err) = view.ReadSource(s);
+        var (bytes, err) = view.ReadSource(s, TextureDecode.MaxSourceBytes);
         if (bytes is null) return new CopyRead(s, null, null, Guard.Flatten(err!));
         var h = TextureHeader.Read(bytes);
         var read = new CopyRead(s, h, identity ? SHA256.HashData(bytes) : null, null);
