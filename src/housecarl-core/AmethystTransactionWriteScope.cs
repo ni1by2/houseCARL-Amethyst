@@ -125,6 +125,8 @@ public sealed class AmethystTransactionWriteScope : IDisposable
             var artifact = _coordinator.PrepareArtifact(_transactionId, unitId, destination, role, stream, _allowedRoot);
             if (role == "new_archive" && artifact.OriginalExisted)
                 throw new IOException($"archive destination '{destination}' appeared before publication; repack never replaces an existing archive");
+            if (role == "new_extracted_asset" && artifact.OriginalExisted)
+                throw new IOException($"extraction destination '{destination}' appeared before publication; extraction never replaces a file");
             prepared.Add(artifact);
             if (role == "plugin") pluginHashes[Path.GetDirectoryName(Path.GetFullPath(destination))!] = artifact.PreparedSha256!;
         }

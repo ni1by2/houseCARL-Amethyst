@@ -1277,6 +1277,9 @@ public static class WriteEngine
         // FORMID FLOOR: NoNextFormIDProcessing persists our in-memory counter verbatim instead of re-deriving it by
         // iteration, and EnsureFormIdFloor is what makes that counter conventional. Every product write comes here.
         EnsureFormIdFloor(patchMod);
+        // A light patch this write would take past its window: refused in full here, before anything is staged.
+        if (patchMod.IsSmallMaster && LightFlag.Assess(patchMod) is { Outside: > 0 } over)
+            throw new LightWindowExceededException(LightFlag.GrowthRefusal(expected, over));
         // ATOMIC WRITE: stage into a sibling temp and commit, so the target only ever holds the OLD or the NEW
         // complete file; it does not relax the handle discipline before the serialize.
         // SERIALIZE-BOUNDARY NULL-ARM CATCH: a composed record missing a REQUIRED sub-arm is a bare, field-nameless
@@ -1366,6 +1369,7 @@ public static class WriteEngine
     {
         try
         {
+            RequireFullParse(tmpPath, outputPath);
             MidCallChange.BeforeCommit();
             if (AmethystTransactionWriteScope.Current is { } transaction)
                 transaction.CommitPlugin(tmpPath, outputPath);
@@ -1373,6 +1377,13 @@ public static class WriteEngine
             if (!AmethystTransactionWriteScope.PublicationIsSuspended) MidCallChange.AfterCommit(outputPath);
         }
         finally { CleanupStaged(tmpPath); }
+    }
+
+    /// <summary>Open the staged file with the full parse every later write opens its target with; a throw refuses the commit.</summary>
+    static void RequireFullParse(string tmpPath, string outputPath)
+    {
+        try { SharedRead.Mod(tmpPath); }
+        catch (Exception ex) { throw new UnreadableStageException(Path.GetFileName(outputPath), File.Exists(outputPath), ex); }
     }
 
     static void CleanupStaged(string tmpPath)
@@ -2879,6 +2890,28 @@ public sealed class NullArmSerializeException : InvalidOperationException
                "target is untouched. If no composition was involved, this is an engine/Mutagen inconsistency — surface it, " +
                "don't work around it.", inner)
     {
+    }
+}
+
+/// <summary>A commit refused because Mutagen's full parse could not open the staged file; nothing was committed.</summary>
+public sealed class UnreadableStageException : InvalidOperationException
+{
+    public UnreadableStageException(string fileName, bool targetExists, Exception inner) : base(Sentence(fileName, targetExists, inner), inner) { }
+
+    // Mutagen's RecordException from this parse names only the plugin (no FormKey, type or EditorID), and it wraps a
+    // file fault too, so the sentence keys on an IOException in the chain and quotes the innermost message.
+    static string Sentence(string name, bool targetExists, Exception ex)
+    {
+        var kept = targetExists ? $"'{name}' is untouched" : $"no '{name}' was made";
+        var (root, io) = (ex, false);
+        for (Exception? e = ex; e is not null; e = e.InnerException) (root, io) = (e, io || e is IOException);
+        if (io)
+            return $"houseCARL could not re-open its staged copy of '{name}' with Mutagen's full read to confirm the next " +
+                   $"write can open it ({root.Message}), so nothing was written and {kept}; rerun the call.";
+        return $"refused: Mutagen's full read, which every later write to '{name}' opens it with, cannot read the file " +
+               $"this write staged ({root.Message}), so nothing was written and {kept}; a record this call made or " +
+               "changed lacks a field that read requires: set the field the call left unset or removed (a Global's " +
+               "value, Data, is its FLTV) and rerun.";
     }
 }
 

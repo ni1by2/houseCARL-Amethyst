@@ -182,6 +182,9 @@ public static class PluginTextEncoding
     public static bool NewFileIsUtf8(IModGetter mod)
         => LaneOf(mod.ModKey.FileName.String) == PluginTextLane.Utf8 || CarriesUtf8.TryGetValue(mod, out _);
 
+    /// <summary>Use UTF-8 for a merge carrying UTF-8 text or built for a language without a code page.</summary>
+    public static bool MergedIsUtf8(IModGetter merged) => NoCodePage || CarriesUtf8.TryGetValue(merged, out _);
+
     /// <summary>The mods a copy decoded UTF-8 text into, the provenance half of the new-file encoding.</summary>
     static readonly ConditionalWeakTable<IModGetter, object> CarriesUtf8 = new();
     static readonly object Marked = new();

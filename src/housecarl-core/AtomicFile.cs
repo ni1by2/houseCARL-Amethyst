@@ -21,6 +21,19 @@ public static class AtomicFile
         }
     }
 
+    /// <summary>Publish a new file without replacing an existing destination.</summary>
+    public static void WriteNewBytes(string finalPath, byte[] bytes)
+    {
+        var staged = finalPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(staged, FileMode.CreateNew, FileAccess.Write))
+                stream.Write(bytes);
+            File.Move(staged, finalPath, overwrite: false);
+        }
+        finally { File.Delete(staged); }
+    }
+
     /// <summary>Commit a fully-written <paramref name="stagedPath"/> onto <paramref name="finalPath"/>, which must be on the same volume; throws rather than degrading.</summary>
     public static void Commit(string stagedPath, string finalPath)
     {
