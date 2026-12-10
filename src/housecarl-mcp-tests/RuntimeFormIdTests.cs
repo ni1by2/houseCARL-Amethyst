@@ -136,8 +136,10 @@ public sealed class RuntimeFormIdTests
     [Fact]
     public void ABareRuntimeFormIdInAWhereOperandIsRefusedWithNoLoadOrder()
     {
-        var (set, err) = FieldPredicateSet.Parse(new[] { "ObjectEffect = 000A2C94" });
-        Assert.Null(set);
+        var (set, parseError) = FieldPredicateSet.Parse(new[] { "ObjectEffect = 000A2C94" });
+        Assert.Null(parseError);
+        var book = CorpusRulebook.Load(TestCorpus.Path);
+        var err = set!.Plan(book.PathWalk, book.RecordTypesNamed("WEAP"));
         Assert.NotNull(err);
         Assert.Contains("RUNTIME FormID", err);
         Assert.Contains("XXXXXX:Plugin.esp", err);

@@ -13,8 +13,12 @@ internal sealed record SpillInfo(string Path, ResultArtifact.Manifest Manifest, 
     /// <summary>Rows exist that <see cref="ResultArtifact.Manifest.Total"/> cannot count (a seed the call never tried); the manifest's notes say which.</summary>
     public bool Partial { get; init; }
 
+    /// <summary>How many of <see cref="ResultArtifact.Manifest.Total"/>'s units the file covers, where a row is not one
+    /// (the texture lane: Total counts paths, rows copies); null where it is, so the row count stands.</summary>
+    public int? Covered { get; init; }
+
     /// <summary>The file holds every row there is, each one whole.</summary>
-    public bool Complete => !Partial && Manifest.Total == Manifest.RowCount && Manifest.RecordsCut == 0;
+    public bool Complete => !Partial && Manifest.Total == (Covered ?? Manifest.RowCount) && Manifest.RecordsCut == 0;
 
     /// <summary>What writing this artifact's DETAIL rows cost, in milliseconds; null when its rows read no body, so a render states a cost only where one was incurred (#582).</summary>
     public long? RenderMs { get; init; }
@@ -66,8 +70,9 @@ internal static class Artifacts
                   ? "  the inline render hit max_chars, so the COMPLETE result was auto-spilled (nothing is lost; the rows above are a prefix).\n"
                   : cutOnly
                       ? "  the inline render hit max_chars, so every row was auto-spilled (the rows above are a prefix); the cut rows are cut in the file too.\n"
-                      : $"  the inline render hit max_chars; the spilled WINDOW is complete in the file, but the {m.Total - m.RowCount} matches outside the returned window are in NO file — widen the window with limit= and offset=, or use to_file= for the full result.\n")
-          .Append("  manifest: rows=").Append(m.RowCount)
+                      : $"  the inline render hit max_chars; the spilled WINDOW is complete in the file, but the {m.Total - m.RowCount} matches outside the returned window are in NO file — widen the window with limit= and offset=, or use to_file= for the full result.\n");
+        if (ReplacedNote(m.Prior) is { } replaced) sb.Append("  replaced: ").Append(replaced).Append('\n');
+        sb.Append("  manifest: rows=").Append(m.RowCount)
           .Append(counted ? "" : $" of total={m.Total}")
           .Append("  identity=").Append(m.Identity ?? "<none>")
           .Append("  epoch=").Append(m.Epoch.Length > 0 ? m.Epoch : "<none>").Append('\n');
@@ -99,6 +104,14 @@ internal static class Artifacts
                   : $"or re-enter it server-side wherever a '{m.Identity}' list is taken, as @{s.Path} (not epoch-checked — a '{m.Identity}' names no record, so every value is re-read live).\n");
     }
 
+    /// <summary>What the write found at the artifact's path, or null for nothing.</summary>
+    static string? ReplacedNote(PriorFile prior) => prior switch
+    {
+        PriorFile.SameBytes => WriteSentences.Twins.FileSameBytes,
+        PriorFile.Replaced => WriteSentences.Twins.FileReplacedToFile,
+        _ => null,
+    };
+
     // ---- the shared spilled-marker emitter (json) ---------------------------------------------------
 
     /// <summary>Write the <c>spilled</c> member into an open json object — the same facts as the text block. The
@@ -109,6 +122,13 @@ internal static class Artifacts
         w.WriteStartObject("spilled");
         w.WriteString("path", s.Path);
         w.WriteString("reason", s.ToFile ? "to_file" : "over_inline_ceiling");
+        // write_seq's and place's key names for the same fact; unlike theirs, left out when nothing was there, so a fresh path's spilled block is as before.
+        if (ReplacedNote(m.Prior) is { } replaced)
+        {
+            w.WriteBoolean("replaced", true);
+            w.WriteBoolean("replaced_same_bytes", m.Prior == PriorFile.SameBytes);
+            w.WriteString("replaced_note", replaced);
+        }
         w.WriteNumber("row_count", m.RowCount);
         w.WriteNumber("total", m.Total);
         // Stated, not left derivable: false means the file is a window and the matches beyond it are in no file.
@@ -342,15 +362,6 @@ internal static class Artifacts
         return err is not null ? (null, err) : (new SpillInfo(target.Path, manifest!, reason), null);
     }
 
-    /// <summary>The row schema with <c>winner?</c> after <paramref name="after"/> when a row writes it (a partial form tops its stack); else unchanged.</summary>
-    static string[] WithWinner(string[] schema, string after, bool written)
-    {
-        if (!written) return schema;
-        var keys = schema.ToList();
-        keys.Insert(keys.IndexOf(after) + 1, "winner?");
-        return keys.ToArray();
-    }
-
     /// <summary>Build and save the artifact for a chain result — one row per seed, in input order: nodes with provenance, cycles, truncation notes, the template report.</summary>
     public static (SpillInfo? Spill, string? Error) WriteChain(
         IReadOnlyList<RecordReads.WalkSeedResult> rows, string? epoch, ArtifactTarget target, string reason,
@@ -500,5 +511,13 @@ internal static class Artifacts
         }
         catch (Exception) { /* an unnormalizable path fails later with the writer's own named error */ }
         return null;
+    }
+    /// <summary>The row schema with <c>winner?</c> after <paramref name="after"/> when a row writes it (a partial form tops its stack); else unchanged.</summary>
+    static string[] WithWinner(string[] schema, string after, bool written)
+    {
+        if (!written) return schema;
+        var keys = schema.ToList();
+        keys.Insert(keys.IndexOf(after) + 1, "winner?");
+        return keys.ToArray();
     }
 }

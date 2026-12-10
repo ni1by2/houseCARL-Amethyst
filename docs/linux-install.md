@@ -38,6 +38,7 @@ sudo apt-get install python3 ca-certificates libc6 libgcc-s1 libgssapi-krb5-2 li
 ```
 
 ICU is needed even for MCP startup. A build machine may already have it through Clang, while a minimal Ubuntu installation does not. The .NET SDK and C++ build tools are unnecessary for running the package.
+DDS headers and pixel statistics use the built-in decoder. For PNG exports on minimal Ubuntu installations, install `libfontconfig1` and `fonts-dejavu-core` so the renderer can load and label the images.
 
 ## Install, update and remove
 

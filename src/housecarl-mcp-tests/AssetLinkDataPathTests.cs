@@ -118,7 +118,7 @@ public sealed class AssetLinkDataPathTests : IDisposable
         {
             var direct = _svc.AssetStatus(new[] { data }).Results[0].Hit!;
             Assert.Equal(exists, direct.Exists);
-            var answer = direct.Exists ? $"WINS: \"{direct.Winner!.Source}\" (loose)" : "ABSENT";
+            var answer = direct.Exists ? $"WINS: \"{direct.Winner!.Source}\" (loose)" : "not read — this shape's shader never loads the slot, and nothing provides it";
             Assert.Contains(Site(raw) + data + "  " + answer + "\n", text, StringComparison.OrdinalIgnoreCase);
         }
     }

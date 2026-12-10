@@ -35,7 +35,7 @@ static class AssetWalkWire
     /// <summary>How the walk's file carries each of the walk's notes in its manifest.</summary>
     internal const string NotePrefix = "walk note: ";
 
-    /// <summary>The columns of the walk's spilled file, one row per node.</summary>
+    /// <summary>The columns of the walk's spilled file, one row per node; a hidden node's hidden member is listed after them.</summary>
     static readonly string[] RowSchema = { "path", "edge", "pulled_by", "standing", "provider", "provider_kind", "keyed", "note", "error" };
 
     /// <summary>Write every node to <paramref name="target"/>, one row each, <paramref name="reason"/> naming why
@@ -59,7 +59,6 @@ static class AssetWalkWire
         query.AddRange(seeds);
         query.Add(new("source_provider", d.SourceProvider ?? "<none>"));
         query.Add(new("record_sources", d.RecordSources.Count > 0 ? string.Join(" > ", d.RecordSources) : "<none>"));
-        // A hidden node adds its hidden member, so the schema names it only then and a plain walk's artifact is unchanged.
         var schema = d.Nodes.Any(n => n.Hidden is not null) ? RowSchema.Append("hidden").ToArray() : RowSchema;
         var (manifest, err) = writer.Save(target, ToolNames.AssetStatus, query, identity: "path", schema,
                                           sort: "walk order", total: d.Nodes.Count, epoch: order?.Epoch ?? "", notes: notes,
@@ -127,7 +126,7 @@ static class AssetWalkWire
 
         var place = PlaceSet(d);
         var keyedNote = d.Nodes.Any(n => n.Standing == WalkStanding.FromSource && n.Keyed)
-            ? "  keyed nodes keep their FormID-named path: place them as they are only for a copy that keeps the FormKeys; a renumbering copy carries them itself.\n"
+            ? "  keyed nodes keep their FormID-named path: place them as they are only for a copy that keeps the FormKeys; a copy that changes a FormKey leaves them at the old id and does not carry them; to follow the new id, place each with a member source= naming the old file and a destination on the new FormID's path, which renames it.\n"
             : "";
         var tail = place.Count == 0 ? ""
             : $"\nplace set ({place.Count}): {ToolNames.Place} source_provider=\"{d.SourceProvider}\" assets={PlaceArray(place)}\n" + keyedNote;

@@ -140,6 +140,31 @@ public sealed class TwinRenderSweep : IDisposable
             cap => JsonWire.RenderSeqOutcome(seqStates[2], cap),
             "quest_count", $"{quests.Count} start-game-enabled quests");
 
+        var placed = new[]
+        {
+            new PlaceResult("meshes/a.nif", true, 1, "A", null, null) { Prior = PriorFile.Replaced },
+            new PlaceResult("meshes/b.nif", true, 1, "A", null, null) { Prior = PriorFile.Replaced, ReplacedEarlierRow = true },
+            new PlaceResult("meshes/c.nif", true, 1, "A", null, null) { Prior = PriorFile.SameBytes },
+        };
+        var placement = new PlaceOutcome(placed, "test", [], null, null);
+        Observe(PlaceWire.Render(placement, 10000), JsonWire.RenderPlaceOutcome(placement, 10000));
+        var manifest = new ResultArtifact.Manifest(ToolNames.AssetStatus, [], "path", ["path"], "input", 1, 1, null, "", "")
+            { Prior = PriorFile.Replaced };
+        var spill = new SpillInfo("test.jsonl", manifest, "to_file");
+        var spillText = new StringBuilder();
+        Artifacts.AppendSpillText(spillText, spill);
+        using (var bytes = new MemoryStream())
+        {
+            using (var writer = new Utf8JsonWriter(bytes))
+            {
+                writer.WriteStartObject();
+                Artifacts.WriteSpillJson(writer, spill);
+                writer.WriteEndObject();
+            }
+            Observe(spillText.ToString(), Encoding.UTF8.GetString(bytes.ToArray()));
+        }
+        Observe(NifSetWire.Render(NifSetResult.Fail("Could not edit. " + WriteSentences.NifIntoFolderCopyRead)), "{}");
+
         // One-transport renders: their sentences only have to reach a render.
         foreach (var render in PlaceSourceRefusalRenders(fx.Root)) Observe(render, "{}");
         foreach (var render in CopyOutcomeRenders()) Observe(render, "{}");

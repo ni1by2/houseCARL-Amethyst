@@ -9,10 +9,10 @@ namespace HousecarlMcp;
 /// total, while an AUTO-SPILL writes the window the call resolved and the marker says so.</summary>
 internal static class AssetArtifact
 {
-    /// <summary>The columns every row carries, in order, written into the manifest so a consumer has the shape without opening a row.</summary>
+    /// <summary>The columns' order; the manifest lists those the rows wrote (output-and-artifacts.md).</summary>
     internal static readonly string[] RowSchema =
     {
-        "path", "formid", "slot", "exists", "winner", "winner_kind", "winner_mod", "provider_count", "providers",
+        "path", "formid", "slot", "face_note?", "exists", "winner", "winner_kind", "winner_mod", "provider_count", "providers",
         "ambiguous", "pair_path", "pair_exists", "pair_winner", "pair_winner_kind", "pair_winner_mod", "pair_differs",
         "provider_standing", "error",
     };
@@ -25,9 +25,48 @@ internal static class AssetArtifact
                                                            IReadOnlyList<KeyValuePair<string, string>> query,
                                                            string? noEpochBecause = null)
     {
+        var lane = d.Texture is { } texture ? TextureJson.Lane(texture) : BaseLane(d);
         using var writer = new ResultArtifact.Writer();
-        foreach (var r in d.Results) writer.WriteRow((w, _) => Row(w, r));
+        lane.Rows(writer);
 
+        var notes = new List<string>(lane.Notes)
+        {
+            "An ABSENT row is authoritative only where the response's read-failure and discovery alarms were empty; "
+            + "the manifest's query echo names whether they were.",
+        };
+
+        // Said in the FILE as well as beside the spill marker: an artifact re-read months later carries no conversation.
+        if (noEpochBecause is not null)
+            notes.Add("'epoch' is EMPTY: the load order could not be read for a fingerprint when this was written — "
+                      + noEpochBecause + " The rows are unaffected (they are read off the VFS, not off the record "
+                      + "index), but nothing here says which build they sit beside — re-run the call once the order "
+                      + "reads to stamp one.");
+
+        // The SELECTION's total, not the rows written: a to_file= call resolved everything, and an auto-spilled
+        // limit= window is the case where the two must differ.
+        var (manifest, err) = writer.Save(target, ToolNames.AssetStatus, query, identity: "path",
+                                          lane.Schema, sort: lane.Sort,
+                                          total: d.Selected, epoch: order?.Epoch ?? "", notes: notes,
+                                          epochUncovered: [lane.Uncovered], excludedPlugins: order?.ExcludedPlugins,
+                                          identityRepeats: lane.PathRepeats, inferSchema: d.Texture is not null);
+        return err is not null
+            ? (null, err)
+            : (new SpillInfo(target.Path, manifest!, reason)
+               {
+                   EpochUnavailable = noEpochBecause,
+                   // A texture row is a copy; the paths written are what the selection's total counts.
+                   Covered = d.Texture is null ? null : d.Results.Count,
+               }, null);
+    }
+
+    /// <summary>What one lane puts in the shared result file: its rows, its own notes (the shared ones follow), its
+    /// row_schema, its sort, the §2.1 coverage stamp's one entry, and whether a path has several rows.</summary>
+    internal sealed record ArtifactLane(Action<ResultArtifact.Writer> Rows, IReadOnlyList<string> Notes,
+                                        IReadOnlyList<string> Schema, string Sort, string Uncovered, bool PathRepeats = false);
+
+    /// <summary>The base lane: one row per resolved path.</summary>
+    static ArtifactLane BaseLane(AssetStatusData d)
+    {
         var notes = new List<string>
         {
             "One row per resolved path. 'winner' is the copy the game actually uses; 'winner_kind' is loose or BSA, "
@@ -41,39 +80,15 @@ internal static class AssetArtifact
             + "owner and come back pair_differs=false.",
             "'pair_differs' is PROVENANCE, not a class: it covers both a cross-product split and two mod folders of "
             + "one product. housecarl_check findings=[\"facegen\"] is what separates them.",
-            "An ABSENT row is authoritative only where the response's read-failure and discovery alarms were empty; "
-            + "the manifest's query echo names whether they were.",
         };
-
-        // Said in the FILE as well as beside the spill marker: an artifact re-read months later carries no conversation.
-        if (noEpochBecause is not null)
-            notes.Add("'epoch' is EMPTY: the load order could not be read for a fingerprint when this was written — "
-                      + noEpochBecause + " The rows are unaffected (they are read off the VFS, not off the record "
-                      + "index), but nothing here says which build they sit beside — re-run the call once the order "
-                      + "reads to stamp one.");
-
         // The §2.1 coverage stamp, in the field rather than in prose: every row here is read off the VFS while the
         // fingerprint describes the record build.
-        var uncovered = new[]
-        {
-            "the MO2 VFS layer — every winner, provider chain and pair verdict in these rows is read off mod folders "
-            + "and archives, which the record-build fingerprint does not describe",
-        };
-
-        // The SELECTION's total, not the rows written: a to_file= call resolved everything, and an auto-spilled
-        // limit= window is the case where the two must differ.
-        // A links= row adds its links and links_error members (JsonWire.WriteNifLinks); the schema names links only
-        // then, so a plain artifact is unchanged.
         var schema = d.Results.Any(r => r.Links is not null || r.LinksError is not null) ? RowSchema.Append("links").ToArray() : RowSchema;
-        // A hidden row adds its hidden member (AbsentWords.Write), named only then for the same reason.
         if (d.Results.Any(r => r.Hit?.Hidden is not null)) schema = schema.Append("hidden").ToArray();
-        var (manifest, err) = writer.Save(target, ToolNames.AssetStatus, query, identity: "path",
-                                          schema, sort: "paths= in the order given, then formids= (mesh then tint per NPC), then under= matches sorted",
-                                          total: d.Selected, epoch: order?.Epoch ?? "", notes: notes,
-                                          epochUncovered: uncovered, excludedPlugins: order?.ExcludedPlugins);
-        return err is not null
-            ? (null, err)
-            : (new SpillInfo(target.Path, manifest!, reason) { EpochUnavailable = noEpochBecause }, null);
+        return new ArtifactLane(writer => { foreach (var r in d.Results) writer.WriteRow((w, _) => Row(w, r)); }, notes, schema,
+                                "paths= in the order given, then formids= (mesh then tint per NPC), then under= matches sorted",
+                                "the MO2 VFS layer — every winner, provider chain and pair verdict in these rows is read off mod folders "
+                                + "and archives, which the record-build fingerprint does not describe");
     }
 
     /// <summary>The response a <c>to_file=</c> call renders: the header, the build-level alarms and the selector

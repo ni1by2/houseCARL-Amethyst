@@ -117,7 +117,9 @@ public static class CheckTools
              "every NPC_ in scope that needs a bake plus every facegen file on disk whose key resolves to nothing. " +
              "An NPC whose face is not its own pair, or that Mutagen names no pair for (though the Creation Kit " +
              "bakes some 0x100 NPCs all the same), is excluded and counted by reason, never flagged: it has the " +
-             "Traits flag with a Template set, its race has no FaceGenHead flag, it has the Traits flag with no " +
+             "Traits flag with a Template set, a SkyPatcher visual-style line draws its face from another NPC (that " +
+             "NPC is judged at its own key instead, even when plugins=, exclude= or the record scope leaves it out, " +
+             "and counted in 'scanned'), its race has no FaceGenHead flag, it has the Traits flag with no " +
              "Template, or ACBS flag 0x100; one count holds the rest (no race, a race not read, or no pair for " +
              "another reason). The file classes (inert, foreign_index) are reported only on an unscoped sweep; under " +
              "plugins=, exclude= or a record scope they are out of scope, not orphaned. It reports which files and " +
@@ -163,7 +165,7 @@ public static class CheckTools
              "file re-enters via formids=[\"@<path>\"]. One file with 'family' and 'class' columns; a column a " +
              "family does not use is null. The rows are the sweep's findings, so the inline character budget cuts " +
              "nothing; what limit= cut is cut here too, and the manifest shows total above row_count. Refused with " +
-             "counts_only=true, but only after the sweep has run, so do not pair them.")]
+             "counts_only=true, but only after the sweep has run, so do not pair them." + ToFileText.Replaces)]
             string? to_file = null,
         [Description("Optional. Max characters before the response stops with a notice. 0 = the server default (~40k). The budget is divided among the families that ran and their parts, not spent in series. Raise it for a quest that owns many topics.")]
             int max_chars = 0) => Guard.Tool(ToolNames.Check, call =>

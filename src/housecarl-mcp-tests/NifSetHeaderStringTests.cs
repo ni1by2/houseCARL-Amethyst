@@ -88,12 +88,13 @@ public sealed class NifSetHeaderStringTests
         Assert.Null(o.WrittenBytes);
     }
 
-    // probe: "a replacement already in the table is refused by name"
+    // An existing replacement reuses its header entry.
     [Fact]
-    public void AReplacementAlreadyInTheTableIsRefused()
+    public void AReplacementAlreadyInTheTableIsReused()
     {
         var o = SetPath(GuardTriPath, "BODYTRI");
-        Assert.Contains("renumber", o.Error);
-        Assert.Null(o.WrittenBytes);
+        Assert.Null(o.Error);
+        Assert.True(o.Report!.HeaderChanged);
+        Assert.NotNull(o.WrittenBytes);
     }
 }

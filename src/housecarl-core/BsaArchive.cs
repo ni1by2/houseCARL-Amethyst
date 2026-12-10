@@ -110,6 +110,11 @@ public static class BsaArchive
                 if (!IsUnder(destFull, outPath))
                     return new BsaResult(false,
                         $"archive entry '{f.Path}' resolves outside the destination folder (path traversal) — refusing before any file was written.", null);
+                if (new FileInfo(outPath).LinkTarget is not null || Directory.Exists(outPath))
+                {
+                    differing.Add(new BsaExistingFile(Path.GetRelativePath(destFull, outPath), true));
+                    continue;
+                }
                 if (!File.Exists(outPath)) { pending.Add((f, outPath)); continue; }
                 switch (CompareOnDisk(outPath, f.GetBytes()))
                 {

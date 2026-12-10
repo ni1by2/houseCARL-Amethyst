@@ -138,7 +138,7 @@ internal static class AmethystSnapshotFilter
         }
     };
 
-    static string NearestExistingExternalRoot(string path, HousecarlCore.AmethystSavedSnapshot snapshot)
+    internal static string NearestExistingExternalRoot(string path, HousecarlCore.AmethystSavedSnapshot snapshot)
     {
         if (!Path.IsPathFullyQualified(path)) throw new InvalidOperationException("out_path must be absolute");
         var full = Path.GetFullPath(path);

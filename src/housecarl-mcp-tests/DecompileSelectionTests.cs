@@ -467,9 +467,7 @@ public sealed class DecompileSelectionTests : IDisposable
         // The whole answer, as main's one-file tool gave it.
         Assert.Equal($"decompile OK: HcDsDisk.pex → {Path.Combine(_out, "HcDsDisk.psc")}\n" +
                      "0 function(s), all structured clean.\ndecompiler backend: builtin\n" +
-                     "known format losses (every decompiler): a parameter default is not in the .pex, so it survives only " +
-                     "where a call in the same script omitted the argument — a parameter with no such call comes back with " +
-                     "its default missing; comments/layout are gone (docstrings survive).\n" +
+                     DecompileBatch.Losses + "\n" +
                      "the .psc is in the folder you named with out_path= (path above) — review it, edit it, and recompile " +
                      "with housecarl_compile_script.", r);
     }

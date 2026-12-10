@@ -59,31 +59,6 @@ internal static class WriteSentences
     [MustState("no houseCARL backup or undo")]
     internal const string NoBackupOrUndo = "no houseCARL backup or undo";
 
-    // ---- the runtime-config reminder (merge + compact) -----------------------------------------------
-    // Each states only what THIS operation did, and never another runtime system's addressing grammar.
-
-    [MustState("Nothing here rewrites those files", "no longer describes those records", "stops loading at the swap")]
-    internal const string MergeRuntimeConfigs =
-        "Nothing here rewrites those files. After the swap a donor's records live under the merged plugin's name, so a " +
-        "line that names a donor — whether to address a record in it or to filter on it — no longer describes those " +
-        "records. Separately, a SkyPatcher config file whose NAME is a donor's filename (Plugin.esp.ini) is read only " +
-        "while that plugin is active, so it stops loading at the swap: every line in it, including the lines that never " +
-        "name a donor.\n";
-
-    [MustState("does not read", "nothing here rewrites them", "no longer reaches that record")]
-    internal const string CompactRuntimeConfigs =
-        "That pass reads plugins; it does not read runtime config files (SPID, KID, SkyPatcher, Open Animation " +
-        "Replacer), and nothing here rewrites them. The plugin name is unchanged, but a line in one of them that " +
-        "addresses a record by an object id this compaction moved no longer reaches that record once the compacted " +
-        "plugin is the one loading.\n";
-
-    /// <summary>A compaction whose map moved no id (#1205): it renumbers nothing, and repairs no earlier run.</summary>
-    [MustState("no object id moved", "does not repair")]
-    internal const string CompactMovedNothing =
-        "no object id moved: every originating record already sits at its compacted id, so this run changed no FormIDs. " +
-        "If an earlier compaction's referencer repoint failed, this run does not repair it: a link that run left on an " +
-        "old id is not detected here, and it may now resolve to a different record of this plugin.\n";
-
     /// <summary>What the in-place round-trip check proved before the write (#961), on every in-place render that ran it.</summary>
     [MustState("kept every subrecord at its length", "values not compared")]
     internal const string RoundTripChecked =
@@ -94,12 +69,21 @@ internal static class WriteSentences
 
     internal static string InPlaceModFolder(string modFolder) => ManagerPresentation.ExistingPluginFolder(modFolder);
 
-    internal static string UnscannablePlugin(RemapEngine.UnscannablePlugin p) => p.Cause switch
+    /// <summary>A rider folder's "enable it in MO2 to use {what}" clause, from its modlist.txt standing; an enabled folder owes no enable.</summary>
+    internal static string EnableToUse(ModFolderState state, string what) => ModListStanding.EnableFor(state) switch
     {
-        RemapEngine.UnscannableCause.Unopenable =>
-            $"{p.Plugin} — could not be OPENED, probably held open by another program; close xEdit, {ManagerPresentation.ManagerName} or Skyrim and run this again ({p.Reason})",
-        _ => $"could not fully read {p.Plugin}: {p.Reason}",
+        StepNeed.No => $"it is enabled in MO2 already, so the game reads {what} once MO2 picks up the new file ({MoRefresh})",
+        StepNeed.Maybe => $"enable it in MO2 if it is not enabled already, to use {what}",
+        _ => $"enable it in MO2 to use {what}",
     };
+
+    /// <summary>When an enabled folder's new loose file takes effect.</summary>
+    [NoClaims("a clause spliced into the next-step sentences that carry the claim")]
+    internal const string MoRefresh = "a refresh or the next game launch";
+
+    /// <summary>The enable step a folder not known to be enabled still owes; conditional when its standing was not read.</summary>
+    internal static string EnableFolder(StepNeed need, string folder) =>
+        need == StepNeed.Maybe ? $"enable {folder} in MO2 if it is not enabled already" : $"enable {folder} in MO2";
 
     internal static string NewOrExtendedArtifact(bool extended, string file, long bytes, string modFolder) =>
         (extended ? $"extended {file} (existing patch grown; {bytes} bytes)\n"
@@ -457,6 +441,11 @@ internal static class WriteSentences
       + PlaceSourcePoleSpelling;
     }
 
+    [MustState("builds on the folder's own copy", "source_provider='" + AssetSourceChoice.WinnerToken + "'")]
+    internal const string NifIntoFolderCopyRead =
+        "An into= edit builds on the folder's own copy when it holds one; to start again from the winner instead, pass "
+      + "source_provider='" + AssetSourceChoice.WinnerToken + "'.";
+
     [MustState("NOT enabled in MO2")]
     internal const string OffOrderModFolder =
         "a mod folder that is NOT enabled in MO2 — you named it, so houseCARL read it off disk";
@@ -467,21 +456,25 @@ internal static class WriteSentences
         + "named the folder, so houseCARL read it off disk";
 
     /// <summary>Where an off-order copy came from: an unticked folder, a ticked mod's archive no plugin loads, or a
-    /// ticked mod's loose file its folder's listing did not reach.</summary>
-    internal static string PlaceSourceOffOrder(string provider, bool ownerEnabled, AssetKind kind) => (ownerEnabled, kind) switch
+    /// ticked mod's loose file its folder's listing did not reach. True of any tool that read it; with
+    /// <paramref name="placed"/>, place's tail on what the source owes the copy just placed.</summary>
+    internal static string SourceOffOrder(string provider, bool ownerEnabled, AssetKind kind, bool placed = false) => (ownerEnabled, kind) switch
     {
         (true, AssetKind.Bsa) =>
             $"read from '{provider}', out of a root archive the engine does NOT load (no active plugin binds it) — you "
-          + "named the mod, so houseCARL looked inside its own archives; the bytes are that mod's, and nothing about "
-          + "that archive has to change for the copy just placed",
+          + "named the mod, so houseCARL looked inside its own archives; the bytes are that mod's"
+          + (placed ? ", and nothing about that archive has to change for the copy just placed" : ""),
         (true, _) =>
             // Reached only through a folder that would not list, which a test world can stage only with an ACL deny.
             $"read from '{provider}', a mod folder that IS enabled in MO2, but whose folder did not read this build — "
           + "you named it, so houseCARL read the file off disk; the bytes are that mod's",
-        _ =>
-            $"read from '{provider}', {OffOrderModFolder}; the bytes are that mod's, and enabling it is not required "
-          + "for the copy just placed",
+        _ => $"read from '{provider}', {OffOrderModFolder}; the bytes are that mod's"
+          + (placed ? ", and enabling it is not required for the copy just placed" : ""),
     };
+
+    /// <summary>place's off-order line: <see cref="SourceOffOrder"/> with place's tail.</summary>
+    internal static string PlaceSourceOffOrder(string provider, bool ownerEnabled, AssetKind kind)
+        => SourceOffOrder(provider, ownerEnabled, kind, placed: true);
 
     [MustState("only when source= is omitted")]
     internal const string PlaceBothSlotsPoleConstraint =
@@ -496,7 +489,6 @@ internal static class WriteSentences
     [MustState("will not create a patch here", "only drops a record the patch ITSELF already carries")]
     internal const string RemoveNoFreshPatch =
         "houseCARL will not create a patch here, since a removal only drops a record the patch ITSELF already carries";
-
 
     /// <summary>Sentences the SAME outcome must carry on BOTH transports, as whole invariant strings.</summary>
     internal static class Twins
@@ -551,6 +543,26 @@ internal static class WriteSentences
             "the previous .seq in that houseCARL folder was overwritten (houseCARL's own earlier output — the "
           + "ordinary regenerate case).";
 
+        // ---- a file already at a write's path (place, compile_script into=), beside the .seq forms above ----
+        [MustState("was already at that path", "REPLACED", "keeps no backup")]
+        internal const string FileReplacedOwnFolder =
+            "a different file was already at that path in this houseCARL folder and has been REPLACED (an earlier "
+          + "houseCARL write, or a file put there since); houseCARL keeps no backup.";
+
+        [MustState("was already at that path", "REPLACED", "keeps no backup")]
+        internal const string FileReplacedToFile =
+            "a file was already at that path and has been REPLACED by this result (to_file= writes over "
+          + "whatever is there, a list this call read from it included); houseCARL keeps no backup.";
+
+        [MustState("EXACTLY these bytes", "nothing was lost")]
+        internal const string FileSameBytes =
+            "the file already at that path held EXACTLY these bytes, so nothing was lost.";
+
+        [MustState("an earlier row of this call", "REPLACED", "only this row's copy")]
+        internal const string FileReplacedEarlierRow =
+            "an earlier row of this call placed a file at this same path, and this row has REPLACED it; only this "
+          + "row's copy is in the folder.";
+
         [MustState("has been stamped forward", "contents untouched", ToolNames.Check + " findings=[\"dialogue\"] with the quest in seeds=", "no longer reads")]
         internal const string SeqTimestampRefreshed =
             "its mtime was older than the plugin and has been stamped forward (contents untouched); "
@@ -580,4 +592,31 @@ internal static class WriteSentences
           + "ANOTHER fresh mod folder (name into=/out_path=, or let a plugin in its own houseCARL folder default "
           + "there — at any named destination a byte-identical .seq is left untouched)";
     }
+    internal static string UnscannablePlugin(RemapEngine.UnscannablePlugin p) => p.Cause switch
+    {
+        RemapEngine.UnscannableCause.Unopenable =>
+            $"{p.Plugin} — could not be OPENED, probably held open by another program; close xEdit, {ManagerPresentation.ManagerName} or Skyrim and run this again ({p.Reason})",
+        _ => $"could not fully read {p.Plugin}: {p.Reason}",
+    };
+
+    [MustState("Nothing here rewrites those files", "no longer describes those records", "stops loading at the swap")]
+    internal const string MergeRuntimeConfigs =
+        "Nothing here rewrites those files. After the swap a donor's records live under the merged plugin's name, so a " +
+        "line that names a donor — whether to address a record in it or to filter on it — no longer describes those " +
+        "records. Separately, a SkyPatcher config file whose NAME is a donor's filename (Plugin.esp.ini) is read only " +
+        "while that plugin is active, so it stops loading at the swap: every line in it, including the lines that never " +
+        "name a donor.\n";
+
+    [MustState("does not read", "nothing here rewrites them", "no longer reaches that record")]
+    internal const string CompactRuntimeConfigs =
+        "That pass reads plugins; it does not read runtime config files (SPID, KID, SkyPatcher, Open Animation " +
+        "Replacer), and nothing here rewrites them. The plugin name is unchanged, but a line in one of them that " +
+        "addresses a record by an object id this compaction moved no longer reaches that record once the compacted " +
+        "plugin is the one loading.\n";
+
+    [MustState("no object id moved", "does not repair")]
+    internal const string CompactMovedNothing =
+        "no object id moved: every originating record already sits at its compacted id, so this run changed no FormIDs. " +
+        "If an earlier compaction's referencer repoint failed, this run does not repair it: a link that run left on an " +
+        "old id is not detected here, and it may now resolve to a different record of this plugin.\n";
 }

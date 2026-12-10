@@ -88,3 +88,9 @@ Exit codes are 0 for a completed experiment, 1 for a failed comparison and 2 for
 The suite tests synthetic, bounded inputs. It does not certify all game handlers, every archive ordering case, real deployed state, managed writes, transaction-race rollback, Proton or gameplay. Existing C# tests remain responsible for the adapter's broader safety contracts. Unknown source/API changes can require an update to the fixture driver; such failures remain visible as setup failures rather than silently skipping coverage.
 
 Before accepting a new producer revision, review source changes and these reports, then run the affected adapter and transaction tests. Where parity holds, one native reader may support multiple verified producer revisions. This suite supplies the evidence for that policy change; it does not implement the policy.
+
+### Comparing different producer and reader API versions
+
+The suite compares the producer's saved-catalog export with each reader using that reader's own transport version. When the baseline helper cannot load the producer module, its control reports `unsupported_transport`. The comparison still runs if the producer's own fixture checks pass and at least one shipped reader supports the catalog schema. Compare the individual reader verdicts with `production_server.status` and the refresh checks before making a support decision.
+
+For Amethyst 2.6.4-beta.7, the producer reports API 14, schema 10, engine 1 and rules 19. The published 2.2.1 server accepted the synthetic profile through its API 13 rules-19 reader and passed the post-refresh checks. The older rules-14 and rules-15 readers disagreed on case-distinct provider identities. The production contract continues to use the existing rules-19 reader.

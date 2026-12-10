@@ -50,7 +50,7 @@ public sealed class NifSetServiceLaneTests
         using var w = new NifSetInstance(Mesh);
         var r = w.Svc.NifSet(MeshRel, Flags(), null, null, null, inPlace: true, acknowledge: false);
         Assert.True(r.NeedsAcknowledge);
-        Assert.Null(r.Report);
+        Assert.NotNull(r.Report);
         Assert.Equal(Mesh, File.ReadAllBytes(w.LoosePath));
     }
 
@@ -160,6 +160,6 @@ public sealed class NifSetServiceLaneTests
         HeldTarget(w);
         var after = w.Svc.NifSet(MeshRel, Flags(), null, null, null, inPlace: true, acknowledge: false);
         Assert.True(after.NeedsAcknowledge);
-        Assert.Null(after.Report);
+        Assert.NotNull(after.Report);
     }
 }

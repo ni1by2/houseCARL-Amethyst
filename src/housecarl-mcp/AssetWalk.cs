@@ -130,6 +130,7 @@ internal sealed partial class AssetLayers
         foreach (var (raw, error) in badSeeds) AddError(raw, WalkEdgeKind.Seed, "the selection", error);
 
         using var session = pin.Resolver.OpenSession();
+        using var heads = new HeadDraws(() => (pin.Resolver, pin.View));
         var overlays = new List<IDisposable>();
         var leftOutTypes = new List<string>();
         int leftOutAt = -1;
@@ -140,22 +141,23 @@ internal sealed partial class AssetLayers
             {
                 var chain = _host.BuildWalkSources(pin.View, session, captured.Roots, poles, overlays, out var chainErr);
                 if (chain is null) return Done(new(), new(), false, "error: " + chainErr);
-                try { cycles = WalkRecords(view, sourceProvider, pin.View, session, chain, seedRecords, overlays, AddFile, notes, values, leftOutTypes, ref leftOutAt, ref truncated); }
+                try { cycles = WalkRecords(view, sourceProvider, pin.View, session, FaceLinks(captured, pin.View, session), chain, seedRecords, overlays, AddFile, notes, values, leftOutTypes, ref leftOutAt, ref truncated); }
                 catch (WalkGrammar.WalkRefused r) { return Done(new(), new(), false, "error: " + r.Message); }
             }
 
             // File edges: a mesh's links and a script's parent, read off the copy that answers the node.
+            heads.Expect(nodes.Where(n => n.Copy is not null).Select(n => n.Path));
             while (queue.Count > 0)
             {
                 var n = nodes[queue.Dequeue()];
                 if (n.Copy is null) continue;
                 if (n.Path.EndsWith(".nif", StringComparison.OrdinalIgnoreCase))
                 {
-                    var (links, err) = MeshLinks(view, n.Copy);
+                    var (links, err) = MeshLinks(view, n.Copy, n.Path);
                     if (links is null) { notes.Add($"{n.Path}{WalkCut.LinksUnread}{err}"); continue; }
                     foreach (var l in links)
                     {
-                        if (l.DataPath is { } d) AddFile(d, l.Kind.Edge(), n.Path);
+                        if (l.Loads is { } d) AddFile(d, l.Kind.Edge(), n.Path, note: l.Face is { } f ? AssetWire.HeadNote(heads.Of(f)) : null);
                         else AddError(l.Raw, l.Kind.Edge(), n.Path, l.Error!);
                     }
                 }
@@ -204,12 +206,13 @@ internal sealed partial class AssetLayers
     static AssetWalkNode ErrorNode(string path, string edge, string pulledBy, string error)
         => new(path, edge, pulledBy, WalkStanding.Error, null, Error: error);
 
-    /// <summary>The files one copy of a mesh names, each once at its first site, unresolved; or why they could not be read.</summary>
-    internal static (IReadOnlyList<NifLink>? Links, string? Error) MeshLinks(AssetResolver.AssetView view, PlacementSource copy)
+    /// <summary>The files one copy of the mesh at <paramref name="meshPath"/> names, each once at its first site, unresolved;
+    /// or why they could not be read.</summary>
+    internal static (IReadOnlyList<NifLink>? Links, string? Error) MeshLinks(AssetResolver.AssetView view, PlacementSource copy, string meshPath)
     {
         var (bytes, readErr) = view.ReadSource(copy);
         if (bytes is null) return (null, readErr ?? "could not read the mesh bytes.");
-        var (links, err) = NifLinks.Read(bytes);
+        var (links, err) = NifLinks.Read(bytes, meshPath);
         return links is null ? (null, err) : (NifLinks.FirstSites(links), null);
     }
 
@@ -242,7 +245,7 @@ internal sealed partial class AssetLayers
     /// from_source arm holds is read off the load order, and its rows say so. <paramref name="leftOut"/> gets the type of
     /// each record walk.through left out, and <paramref name="leftOutAt"/> the index of the note that counts them.
     /// Returns the record cycles over the links it followed, one out of a record at walk.depth too.</summary>
-    RecordCycles WalkRecords(AssetResolver.AssetView view, string? source, LoadOrderResolver.IndexView index, LoadOrderResolver.OverlaySession session, SourceChain chain, IReadOnlyList<FormKey> seeds, List<IDisposable> overlays, FileSink addFile,
+    RecordCycles WalkRecords(AssetResolver.AssetView view, string? source, LoadOrderResolver.IndexView index, LoadOrderResolver.OverlaySession session, Func<FormKey, FaceLink?> faceLink, SourceChain chain, IReadOnlyList<FormKey> seeds, List<IDisposable> overlays, FileSink addFile,
                              List<string> notes, WalkGrammar.Values values, List<string> leftOut, ref int leftOutAt, ref bool truncated)
     {
         int maxDepth = values.Depth, maxRecords = values.MaxNodes;
@@ -308,7 +311,7 @@ internal sealed partial class AssetLayers
         // Only these types are kept, so no cell or worldspace body holds its group's bytes past its depth.
         var members = new MemberReads(chain, keys => BodyGather.Winners(index, session, keys));
         IMajorRecordGetter? Fetch(FormKey fk) => members.Get(fk);
-        var faces = new NpcFace(Fetch, UnsetFor(chain.Arms.Select(a => a.Spelling), RecordSourcesUnset));
+        var faces = new NpcFace(Fetch, UnsetFor(chain.Arms.Select(a => a.Spelling), RecordSourcesUnset), faceLink);
 
         // Breadth-first by depth, each depth's records read at once through the door: the order a queue would enter them.
         for (int depth = 0; frontier.Count > 0; depth++)
@@ -345,7 +348,7 @@ internal sealed partial class AssetLayers
             }
             members.Know(steps.Select(s => s.Body).Where(b => b is INpcGetter or ILeveledNpcGetter or IRaceGetter)!);
             // Only the seed NPCs have their template chains read, for their FaceGen.
-            if (depth == 0) members.Templates(steps.Select(s => s.Body).OfType<INpcGetter>());
+            if (depth == 0) members.Templates(steps.Select(s => s.Body).OfType<INpcGetter>(), faceLink);
             // The child unions of this depth's cells and topics, read together across their plugins.
             var children = follow is null || everyLink ? ChildUnions(index, session, steps.Where(s => s.Body is not null).Select(s => (s.Key, s.Body!, s.Arm))) : null;
             var next = new List<(FormKey Key, string PulledBy)>();
@@ -562,10 +565,10 @@ internal sealed partial class AssetLayers
             return body;
         }
 
-        /// <summary>The records the face door asks for <paramref name="npcs"/> (template members, races), read a round per
+        /// <summary>The records the face door asks for <paramref name="npcs"/> (template members, donors, races), read a round per
         /// hop through <see cref="NpcFace.Prefetch"/>, so a face root and its race are in hand before FaceGenOf asks.</summary>
-        public void Templates(IEnumerable<INpcGetter> npcs)
-            => NpcFace.Prefetch(npcs, k => _read.TryGetValue(k, out var r) ? (true, r.Body) : (false, null), Read);
+        public void Templates(IEnumerable<INpcGetter> npcs, Func<FormKey, FaceLink?> link)
+            => NpcFace.Prefetch(npcs, k => _read.TryGetValue(k, out var r) ? (true, r.Body) : (false, null), Read, link);
     }
 
     /// <summary>An NPC's FaceGen nodes from the face door: its own pair, or its template root's, each member of a

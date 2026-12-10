@@ -16,6 +16,8 @@ internal interface IAssetHost : ILoadOrderHost
 
     /// <summary>Exact provider plugins from the saved capture, or null for the ordinary filesystem adapter.</summary>
     IReadOnlyList<string>? SavedProviderPluginPaths(string provider);
+    /// <summary>The active profile name the service holds; "" until the roots derive.</summary>
+    string ProfileName { get; }
 
     /// <summary>A walk's ordered record source universe (the from_source= pole list), off-order overlays appended to <paramref name="overlays"/> open.</summary>
     SourceChain? BuildWalkSources(LoadOrderResolver.IndexView view, LoadOrderResolver.OverlaySession session, Mo2Roots roots,
@@ -56,11 +58,20 @@ internal sealed partial class AssetLayers
         string? provider = null,
         bool links = false,
         FaceSources? faceSources = null,
-        FileExclusion? exclude = null)
+        FileExclusion? exclude = null,
+        TextureAsk? texture = null)
     {
         var capture = CaptureForSelection(seeds, faceSources);
         var captured = capture.Captured;
         var view = captured.View; var warnings = captured.Warnings; var profileName = captured.ProfileName;
+        // A copy pole naming no provider would read every row as not provided, so it is refused by name, as provider= is.
+        if (texture is { Copies: TextureCopies.Named, Named: { } copyOf }
+            && FileSelection.UnknownProvider(capture, copyOf, "source_provider",
+                   $"error: source_provider='{copyOf}' is not a provider in the active order; name an " +
+                   "enabled mod folder, 'overwrite', 'Data' or an active archive's filename, or pass '" +
+                   AssetSourceChoice.WinnerToken + "' or '" + AssetSourceChoice.AllToken + "'.") is { } unknownCopy)
+            return new AssetStatusData(Array.Empty<AssetPathResult>(), view.BsaFailures, view.RootFailures,
+                                       view.ReadIncomplete, warnings, profileName, Refusal: unknownCopy);
         // The bound is on what this call RESOLVES: a window's walk runs to the end, while a whole-selection resolve stops the enumeration the moment it would cross it.
         bool wholeIsResolved = wholeSelection || limit <= 0;
         var chosen = FileSelection.Select(capture, relPaths, under, provider, wholeIsResolved ? MaxAssetPaths : null, exclude: exclude);
@@ -78,6 +89,14 @@ internal sealed partial class AssetLayers
                                        RenderBudget.RefuseAssetPaths(new AssetPathBound(MaxAssetPaths), stoppedAt,
                                                                      wholeSelection, atLeast: true)!);
 
+        // The texture form reads .dds files only; the rest are counted, not windowed, so a page holds textures alone.
+        int notDds = 0;
+        if (texture is not null)
+        {
+            var kept = selected.Where(s => s.Error is not null || TextureCopyReader.IsTexture(s.Path ?? "")).ToList();
+            notDds = selected.Count - kept.Count;
+            selected = kept;
+        }
         var total = selected.Count;
         var start = wholeSelection ? 0 : Math.Min(Math.Max(offset, 0), total);
         var window = wholeSelection
@@ -89,11 +108,40 @@ internal sealed partial class AssetLayers
                       + (window.Count > 0 && window[^1].PairPath is { } lastPair
                          && (window.Count < 2 || !string.Equals(lastPair, window[^2].Path, StringComparison.OrdinalIgnoreCase))
                          ? 1 : 0);
+        // A refusal of the counted window: nothing resolved, the window's numbers kept so the advice can repeat them.
+        AssetStatusData Refused(string why) =>
+            new(Array.Empty<AssetPathResult>(), view.BsaFailures, view.RootFailures, view.ReadIncomplete,
+                warnings, profileName, notes, total, Math.Max(offset, 0), Math.Max(limit, 0), why);
         if (RenderBudget.RefuseAssetPaths(new AssetPathBound(MaxAssetPaths), toResolve, wholeSelection) is { } tooBig)
-            return new AssetStatusData(Array.Empty<AssetPathResult>(), view.BsaFailures, view.RootFailures,
-                                       view.ReadIncomplete,
-                                       warnings, profileName, notes, total, Math.Max(offset, 0),
-                                       Math.Max(limit, 0), tooBig);
+            return Refused(tooBig);
+        // A path the resolver will not take (.., drive-rooted) has no copy; its row says why below.
+        int Copies(string p, TextureAsk ask)
+        {
+            try { return TextureCopyReader.Chosen(view.ResolveForPlacement(p), ask).Count; }
+            catch (ArgumentException) { return 0; }
+        }
+        // Pixel work is bounded by the copies it would decode, counted before any is read: the ones the form reads.
+        if (texture is { Pixels: true })
+        {
+            int copies = window.Where(s => s.Error is null).Sum(s => Copies((s.Path ?? "").Trim(), texture));
+            if (copies > TextureAsk.PixelCopies) return Refused(TextureAsk.PixelRefusal(copies, wholeSelection));
+        }
+        // The images are laid out from the copies' headers and held to the caps before any copy is decoded.
+        var reader = texture is null ? null : new TextureCopyReader(view, texture);
+        var plans = new Dictionary<int, TextureImages>();
+        if (texture is { Images: not null })
+        {
+            for (int i = 0; i < window.Count; i++)
+            {
+                if (window[i].Error is not null) continue;
+                var p = (window[i].Path ?? "").Trim();
+                var (plan, cropRefusal) = TextureImages.Plan(p, reader!.Heads(p), texture);
+                if (cropRefusal is not null) return Refused(cropRefusal);
+                if (plan is not null) plans[i] = plan;
+            }
+            if (TextureImageCaps.Refusal(plans.Values.Sum(p => p.Pngs), plans.Values.Sum(p => p.RawBytes), wholeSelection) is { } capped)
+                return Refused(capped);
+        }
 
         // A TWO-ENTRY lookaside, not a call-scoped memo: a pair's halves are adjacent, so one row of history gives the identical dedup at O(1) retention.
         string? seenA = null, seenB = null;
@@ -106,6 +154,8 @@ internal sealed partial class AssetLayers
         }
 
         var results = new List<AssetPathResult>(window.Count);
+        using var heads = links ? NewHeadDraws() : null;
+        heads?.Expect(window.Select(s => s.Path));
         foreach (var sel in window)
         {
             var p = (sel.Path ?? "").Trim();
@@ -121,7 +171,7 @@ internal sealed partial class AssetLayers
                           { Standing = ProviderStandings.Of(hit, provider), FaceNote = sel.FaceNote };
                 if (links && hit.Exists && p.EndsWith(".nif", StringComparison.OrdinalIgnoreCase))
                 {
-                    var (read, readErr) = ResolveLinks(view, MeshLinks(view, view.ResolveForPlacement(p).Sources[0]));
+                    var (read, readErr) = ResolveLinks(view, MeshLinks(view, view.ResolveForPlacement(p).Sources[0], p), heads!);
                     row = row with { Links = read, LinksError = readErr };
                 }
                 results.Add(row);
@@ -130,19 +180,90 @@ internal sealed partial class AssetLayers
             }
             catch (ArgumentException ex) { results.Add(new AssetPathResult(p, null, ex.Message, null, sel.FormId)); }   // bad path → per-path note, never a batch failure
         }
+        // The texture form's copies, one path at a time off the same view, so a row never holds a copy's bytes.
+        TextureAnswer? textures = null;
+        if (texture is not null)
+        {
+            textures = new TextureAnswer(texture,
+                results.Select((r, i) => r.Error is { } e ? [TextureCopyReader.Failed(r.RelPath, 0, e)]
+                                                          : reader!.Read(r.RelPath, plans.GetValueOrDefault(i))).ToList(),
+                notDds);
+        }
         // Root failures are read AFTER the reads that fill them; warnings and profile name are the capture's, pinned with the view.
         return new AssetStatusData(results, view.BsaFailures, view.RootFailures, view.ReadIncomplete,
                                    warnings, profileName,
                                    notes, total, Math.Max(offset, 0),    // the offset ASKED for, so a past-the-end page can say so
                                    Math.Max(limit, 0),                   // the limit ASKED for, so the next-page advice repeats it
-                                   Provider: provider);
+                                   Provider: provider, Texture: textures);
     }
 
-    /// <summary>Each link's Data path resolved against the load order, whatever copy the links were read from: the one
-    /// resolve asset_status links= and nif_inspect's paths section share.</summary>
-    static (IReadOnlyList<ResolvedNifLink>? Links, string? Error) ResolveLinks(AssetResolver.AssetView view, (IReadOnlyList<NifLink>? Links, string? Error) read)
+    /// <summary>The Data path each site loads resolved against the load order, whatever copy the links were read from, and
+    /// on a FaceGen head's slot 6 whether an NPC draws the head: the one resolve asset_status links= and nif_inspect's
+    /// paths section share.</summary>
+    static (IReadOnlyList<ResolvedNifLink>? Links, string? Error) ResolveLinks(AssetResolver.AssetView view, (IReadOnlyList<NifLink>? Links, string? Error) read, HeadDraws heads)
         => read.Links is not { } links ? (null, read.Error)
-         : (links.Select(l => new ResolvedNifLink(l, l.DataPath is { } d ? view.Resolve(d) : null)).ToList(), null);
+         : (links.Select(l => new ResolvedNifLink(l, l.Loads is { } d ? view.Resolve(d) : null, l.Face is { } f ? heads.Of(f) : null)).ToList(), null);
+
+    /// <summary>A call's reader of whether an NPC draws a FaceGen head (<see cref="FaceGenCheck.NpcAt"/>), off the call's
+    /// index taken at the first head asked about, so a call that meets no head reads no record.</summary>
+    internal HeadDraws NewHeadDraws() => new(() => { var r = _host.Resolver; return (r, r.Capture()); });
+
+    /// <summary>See <see cref="NewHeadDraws"/>. Holds the overlay session its NPC reads open until disposed.</summary>
+    internal sealed class HeadDraws(Func<(LoadOrderResolver Resolver, LoadOrderResolver.IndexView View)> capture) : IDisposable
+    {
+        readonly Lazy<(LoadOrderResolver? Resolver, LoadOrderResolver.IndexView View, string? Error)> _index = new(() =>
+        {
+            try { var (r, v) = capture(); return (r, v, null); }
+            catch (Exception ex) { return (null, default, ex.Message); }
+        });
+        LoadOrderResolver.OverlaySession? _session;
+        readonly List<FaceGenHeadKey> _expected = new();
+        readonly Dictionary<string, Func<FormKey, IMajorRecordGetter?>> _read = new(StringComparer.OrdinalIgnoreCase);
+
+        static string Key(FaceGenHeadKey h) => h.Plugin + "|" + h.Local.ToString("X6");
+
+        /// <summary>The meshes this call will read: the first head asked about reads the NPCs of every one at a key at once.</summary>
+        internal void Expect(IEnumerable<string?> meshPaths)
+        {
+            foreach (var p in meshPaths)
+                if (NifLinks.HeadAt(p) is { } h) _expected.Add(h);
+        }
+
+        internal HeadDraw Of(FaceGenHeadKey head)
+        {
+            if (_index.Value is not { Resolver: { } r, View: var v }) return new(null, _index.Value.Error);
+            // A plugin excluded as unreadable that touches the key may hold the NPC, so no answer is given for it.
+            if (v.ContainsPlugin(head.Plugin)
+                && v.ExcludedTouchers(new FormKey(ModKey.FromFileName(head.Plugin), head.Local)) is { Count: > 0 } by)
+                return new(null, by.Count == 1 ? $"{by[0]} defines or overrides this FormID and was excluded as unreadable"
+                                               : $"{string.Join(", ", by)} define or override this FormID and were excluded as unreadable");
+            // The head's own plugin, excluded and not named above, is hedged too, its key list or none (docs/architecture/assets.md).
+            if (v.ExcludedPlugins.ContainsKey(head.Plugin))
+                return new(null, $"{head.Plugin} was excluded as unreadable, so its records were not read");
+            try
+            {
+                if (!_read.TryGetValue(Key(head), out var winners)) winners = Gather(r, v, head);
+                return new(FaceGenCheck.NpcAt(v, head.Plugin, head.Local, winners), null);
+            }
+            catch (Exception ex) { return new(null, $"its record was not read: {ex.Message}"); }
+        }
+
+        /// <summary>One read of the winning NPC bodies of <paramref name="head"/> and every expected head not yet read, so
+        /// each plugin's NPCs are walked once however many heads the call meets.</summary>
+        Func<FormKey, IMajorRecordGetter?> Gather(LoadOrderResolver r, LoadOrderResolver.IndexView v, FaceGenHeadKey head)
+        {
+            var heads = _expected.Where(h => !_read.ContainsKey(Key(h))).Append(head).ToList();
+            var wanted = new HashSet<FormKey>();
+            // NpcAt asks for a body only at a key the index says could be an NPC, so this collects exactly the keys it will ask.
+            foreach (var h in heads) FaceGenCheck.NpcAt(v, h.Plugin, h.Local, k => { wanted.Add(k); return null; });
+            var winners = BodyGather.Winners(v, _session ??= r.OpenSession(), wanted);
+            foreach (var h in heads) _read[Key(h)] = winners;
+            _expected.Clear();
+            return winners;
+        }
+
+        public void Dispose() => _session?.Dispose();
+    }
 
     /// <summary>The one capture a <see cref="FileSelection"/> reads: the call's asset view, <paramref name="seeds"/> as
     /// given and, when they name an NPC, the face door's answers over the pin taken with it, or why the load order could
@@ -156,7 +277,7 @@ internal sealed partial class AssetLayers
         try
         {
             var (pin, assets) = _host.CapturePinAndAssets(null);
-            return new SelectionCapture(assets, seeds, Faces(pin, assets.Roots, npcKeys, faceSources), null);
+            return new SelectionCapture(assets, seeds, Faces(pin, assets, npcKeys, faceSources), null);
         }
         catch (Exception ex)
         {
@@ -169,10 +290,12 @@ internal sealed partial class AssetLayers
     /// <paramref name="pin"/> a round per hop, so a whole-order list costs a few batched reads. With
     /// <paramref name="sources"/>, the lane's own record sources are read in their order, first hit (place's and
     /// nif_inspect's winners first, the walk's from_source= as given; docs/architecture/assets.md, One FaceGen answer
-    /// per NPC); without, the winners alone.</summary>
-    Dictionary<FormKey, NpcFaceAnswer> Faces(LoadOrderService.ViewPin pin, Mo2Roots roots, IEnumerable<FormKey> keys, FaceSources? sources)
+    /// per NPC); without, the winners alone. The SkyPatcher layer of <paramref name="captured"/> is the face links.</summary>
+    Dictionary<FormKey, NpcFaceAnswer> Faces(LoadOrderService.ViewPin pin, AssetCapture captured, IEnumerable<FormKey> keys, FaceSources? sources)
     {
+        var roots = captured.Roots;
         using var session = pin.Resolver.OpenSession();
+        var link = FaceLinks(captured, pin.View, session);
         var overlays = new List<IDisposable>();
         try
         {
@@ -211,8 +334,8 @@ internal sealed partial class AssetLayers
                 };
             var reads = new RoundReads(round);
             reads.Read(want);
-            reads.FaceInputs(want.Select(k => reads.Peek(k).Body).OfType<INpcGetter>());
-            var door = new NpcFace(reads.Get, sources is null ? NpcFace.Unset : UnsetFor(sources.Poles, sources.Unset));
+            reads.FaceInputs(want.Select(k => reads.Peek(k).Body).OfType<INpcGetter>(), link);
+            var door = new NpcFace(reads.Get, sources is null ? NpcFace.Unset : UnsetFor(sources.Poles, sources.Unset), link);
             foreach (var k in want)
             {
                 if (unopened.Contains(k)) { faces[k] = NpcFaceAnswer.Fail(k, $"its record sources were not opened: {chainErr}"); continue; }
@@ -231,7 +354,7 @@ internal sealed partial class AssetLayers
     /// <paramref name="sources"/> too when the lane has any, or why the load order could not be read.</summary>
     public (IReadOnlyDictionary<FormKey, NpcFaceAnswer>? Faces, string? Error) NpcFaces(IReadOnlyCollection<FormKey> keys, FaceSources? sources = null)
     {
-        try { var (pin, roots) = _host.CapturePinAndRoots(null); return (Faces(pin, roots, keys, sources), null); }
+        try { var (pin, captured) = _host.CapturePinAndAssets(null); return (Faces(pin, captured, keys, sources), null); }
         catch (Exception ex) { return (null, $"the load order could not be read: {ex.Message}"); }
     }
 
@@ -875,12 +998,15 @@ internal sealed partial class AssetLayers
     public NifInspectBatchData NifInspect(IReadOnlyList<string> relPaths, string? sourceProvider, bool links = false)
     {
         var captured = _host.CaptureAssets();
-        var results = relPaths.Select(p => InspectMesh(captured.View, captured.ModsRootOrNull, new MeshRow(p ?? "", false), sourceProvider, links)).ToList();
+        using var heads = links ? NewHeadDraws() : null;
+        heads?.Expect(relPaths);
+        var results = relPaths.Select(p => InspectMesh(captured.View, captured.ModsRootOrNull, new MeshRow(p ?? "", false), sourceProvider, heads)).ToList();
         return new NifInspectBatchData(results, captured.View.BsaFailures, captured.View.RootFailures, captured.Warnings, captured.ProfileName);
     }
 
-    /// <summary>One path's inspect against the already-captured view. Every failure is a named per-path outcome, never a throw.</summary>
-    static NifInspectData NifInspectOne(AssetResolver.AssetView view, string rel, string? sourceProvider, bool links)
+    /// <summary>One path's inspect against the already-captured view. Every failure is a named per-path outcome, never a throw.
+    /// <paramref name="heads"/>, when given, reads the copy's links too, the paths section's.</summary>
+    static NifInspectData NifInspectOne(AssetResolver.AssetView view, string rel, string? sourceProvider, HeadDraws? heads)
     {
         if (rel.Length == 0)
             return NifInspectData.Fail("", "empty mesh path. Pass a Data-relative path, e.g. 'meshes\\actors\\character\\facegendata\\facegeom\\Skyrim.esm\\00000007.nif'.");
@@ -918,12 +1044,17 @@ internal sealed partial class AssetLayers
                 false, null, readErr ?? "could not read the resolved mesh bytes.");
 
         // One parse gives the model and, when the paths section wants them, the links of the copy read, every site.
-        var outcome = NifService.Inspect(bytes, links);
-        var data = new NifInspectData(rel, NifProviderFor(chosen), providers, place.Ambiguous, false, outcome.Inspect, outcome.Error);
-        if (!links || outcome.Inspect is null) return data;
-        var (read, linksErr) = ResolveLinks(view, (outcome.Links, outcome.LinksError));
+        var outcome = NifService.Inspect(bytes, heads is not null, rel);
+        var data = new NifInspectData(rel, NifProviderFor(chosen), providers, place.Ambiguous, false, outcome.Inspect, outcome.Error)
+            { ReadIsWinner = IsWinner(place, chosen) };
+        if (heads is null || outcome.Inspect is null) return data;
+        var (read, linksErr) = ResolveLinks(view, (outcome.Links, outcome.LinksError), heads);
         return data with { Links = read, LinksError = linksErr };
     }
+
+    /// <summary>Whether the chosen copy is the VFS winner; a named loser or an off-order copy is not.</summary>
+    static bool IsWinner(PlacementResolution place, PlacementSource chosen)
+        => place.Sources.Count > 0 && ReferenceEquals(chosen, place.Sources[0]);
 
     /// <summary>The provider record for a CHOSEN source, carrying the off-order provenance only the copy actually read can have.</summary>
     static NifProvider NifProviderFor(PlacementSource s)
@@ -961,22 +1092,43 @@ internal sealed partial class AssetLayers
     public NifSetResult NifSet(string relPath, IReadOnlyList<NifSetOp> ops, string? sourceProvider, string? patchName, string? into, bool inPlace, bool acknowledge)
     {
         var rel = (relPath ?? "").Trim();
-        if (rel.Length == 0) return NifSetResult.Fail("no mesh path given. Pass a Data-relative path, e.g. 'meshes\\armor\\iron\\cuirass_1.nif'.");
-        if (ops is null || ops.Count == 0) return NifSetResult.Fail("no write op given — pass at least one op (e.g. set_flags, rename_shape).");
-        if (inPlace && !string.IsNullOrWhiteSpace(into))
-            return NifSetResult.Fail("in_place and into are mutually exclusive — in_place overwrites the winning file where it sits; into= names a NEW houseCARL folder.");
+        // Every answer names the mesh the call named, so no refusal arm has to remember it.
+        return NifSetAt(rel, ops, sourceProvider, patchName, into, inPlace, acknowledge) with { RelPath = rel };
+    }
+
+    /// <summary>nif_set on the trimmed path: the argument refusals, then the capture and <see cref="NifSetOn"/>.</summary>
+    NifSetResult NifSetAt(string rel, IReadOnlyList<NifSetOp> ops, string? sourceProvider, string? patchName, string? into, bool inPlace, bool acknowledge)
+    {
+        var argError = rel.Length == 0 ? "no mesh path given. Pass a Data-relative path, e.g. 'meshes\\armor\\iron\\cuirass_1.nif'."
+            : ops is null || ops.Count == 0 ? "no write op given — pass at least one op (e.g. set_flags, rename_shape)."
+            : inPlace && !string.IsNullOrWhiteSpace(into)
+                ? "in_place and into are mutually exclusive — in_place overwrites the chosen loose copy (the winner, or the copy "
+                  + "source_provider= names) where it sits; into= writes into an existing houseCARL folder. Drop into= to edit "
+                  + (string.IsNullOrWhiteSpace(patchName)
+                      ? "in place, or drop in_place to write into that folder."
+                      : "in place, or drop in_place and patch= (a new folder's name, which into= cannot sit beside) to write into that folder.")
+            : null;
+        if (argError is not null) return NifSetResult.Fail(argError, profileName: HeldProfile());
 
         // Lock order is the write gate, then the capture's hold; contract in docs/architecture/load-order-service.md.
         lock (_host.WriteGate)
         {
             AssetCapture captured;
             try { captured = _host.CaptureAssets(); }
-            catch (Exception ex) { return NifSetResult.Fail($"could not resolve the asset layer (the MO2 instance may not be readable): {ex.Message}"); }
+            catch (Exception ex) { return NifSetResult.Fail($"could not resolve the asset layer (the MO2 instance may not be readable): {ex.Message}", profileName: HeldProfile()); }
 
             // Every answer built off the view carries the roots it could not read, so no refusal arm has to remember them.
             return NifSetOn(captured.View, captured.Warnings, captured.ProfileName, rel, ops, sourceProvider, patchName, into, inPlace, acknowledge)
                    with { RootFailures = captured.View.RootFailures };
         }
+    }
+
+    /// <summary>The profile the instance holds, for a refusal raised without an asset build: the roots are derived
+    /// first (no build), so a first call names it too; "" when they will not derive.</summary>
+    string HeldProfile()
+    {
+        try { _host.CaptureRoots(); } catch (Exception) { /* underivable roots: the held name stays "" */ }
+        return _host.ProfileName;
     }
 
     /// <summary>nif_set once the asset view is captured: resolve, pick, apply, verify and write. Caller holds the write gate.</summary>
@@ -986,14 +1138,54 @@ internal sealed partial class AssetLayers
     {
         PlacementResolution place;
         try { place = view.ResolveForPlacement(rel); }
-        catch (ArgumentException ex) { return NifSetResult.Fail($"invalid path — {ex.Message}"); }
+        catch (ArgumentException ex) { return NifSetResult.Fail($"invalid path — {ex.Message}", profileName: profileName); }
 
         var providers = place.Sources.Select(s => new NifProvider(s.ProviderName, KindLabel(s.Kind))).ToList();
         // An ABSENT over a build that did not fully read may merely be unscanned; nif_inspect hedges its own per mesh.
         string HedgedAbsent(string absent)
             => place.ReadIncomplete ? absent + " " + WriteSentences.PlaceSourceScanIncomplete : absent;
 
-        // Pick the copy to read/edit: the VFS winner, or source_provider='s, answered ahead of the ABSENT return.
+        // An into= folder resolves before the pick: its refusal comes first, and its own copy is what the edit builds on. Resolving it cuts nothing.
+        OutputLocations.RiderFolder? intoFolder = null;
+        if (!string.IsNullOrWhiteSpace(into))
+        {
+            try { intoFolder = _output.ResolvePatchModFolder(patchName, into, NifEditStem, NifEditNaming); }
+            catch (InvalidOperationException ex) { return NifSetResult.Fail(ex.Message, providers, profileName); }
+        }
+
+        var intoName = intoFolder is { } f ? OutputLocations.FolderNameOf(f.ModFolder) : null;
+        byte[]? stagedBytes = null;
+        PlacementSource? stagedSource = null;
+        var saved = AmethystSnapshotContext.Current;
+        if (saved is not null && intoFolder is { } currentFolder && string.IsNullOrWhiteSpace(sourceProvider))
+        {
+            try
+            {
+                var stagedPath = LooseListings.OnDisk(currentFolder.OutputDir, rel);
+                if (Path.Exists(stagedPath) || new FileInfo(stagedPath).LinkTarget is not null)
+                {
+                    stagedBytes = saved.ReadOwnedStagedAsset(stagedPath);
+                    stagedSource = new PlacementSource(intoName!, AssetKind.Loose, stagedPath, null, rel, OffOrder: true);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                return NifSetResult.Fail($"could not read the staged copy: {ex.Message}. Nothing was written.", providers, profileName);
+            }
+        }
+        // Whether a copy is the into= folder's own, however it was picked.
+        bool IsIntoCopy(PlacementSource s) => intoName is not null && (saved is null
+            ? AssetSourceSelection.NameMatches(s, intoName)
+            : s.Kind == AssetKind.Loose && string.Equals(s.ProviderName, intoName, StringComparison.Ordinal));
+        // The start-again sentence, only where '*winner' reads another copy and, for an error from the ops, that copy takes them.
+        string StartAgain(string error, bool fromOps = false)
+            => place.Sources.Count > 0 && !IsIntoCopy(place.Sources[0])
+               && (!fromOps || view.ReadSource(place.Sources[0]) is ({ } wb, _) && NifService.Set(wb, ops).Error is null)
+                ? error + " " + WriteSentences.NifIntoFolderCopyRead : error;
+
+        // Pick the copy to read/edit: source_provider='s, else the into= folder's own copy, else the VFS winner, answered ahead of the ABSENT return.
+        var own = saved is null && string.IsNullOrWhiteSpace(sourceProvider) && intoName is not null ? IntoFolderCopy(view, place, rel, intoName) : default;
+        if (own.Error is not null) return NifSetResult.Fail(StartAgain(own.Error), providers, profileName);
         PlacementSource chosen;
         if (!string.IsNullOrWhiteSpace(sourceProvider))
         {
@@ -1002,6 +1194,7 @@ internal sealed partial class AssetLayers
                 return NifSetResult.Fail(pick.Absent ? HedgedAbsent(pick.Error) : pick.Error, providers, profileName);
             chosen = pick.Source!;
         }
+        else if ((stagedSource ?? own.Source) is { } ownSource) chosen = ownSource;
         else
         {
             if (place.Sources.Count == 0)
@@ -1014,30 +1207,43 @@ internal sealed partial class AssetLayers
             chosen = place.Sources[0];
         }
 
-        var (bytes, readErr) = view.ReadSource(chosen);
-        if (bytes is null) return NifSetResult.Fail(readErr ?? "could not read the resolved mesh bytes.", providers, profileName);
+        // A refusal over the folder's own copy says an into= edit builds on it, and how to start again from the winner.
+        string Refusal(string error, bool fromOps = false) => IsIntoCopy(chosen) ? StartAgain(error, fromOps) : error;
+
+        var (bytes, readErr) = stagedBytes is null ? view.ReadSource(chosen) : (stagedBytes, null);
+        if (bytes is null)
+        {
+            var why = readErr ?? "could not read the resolved mesh bytes";
+            return NifSetResult.Fail(Refusal(why.TrimEnd('.') + ". Nothing was written."), providers, profileName);
+        }
 
         // ---- apply and verify (pure; nothing is written unless this returns verified bytes) ----
         var outcome = NifService.Set(bytes, ops);
-        if (outcome.Error is not null) return NifSetResult.Fail(outcome.Error, providers, profileName);
-        var editedBytes = outcome.WrittenBytes!;
-        var report = outcome.Report!;
         var chosenProv = NifProviderFor(chosen);
         // Whether the edited copy is the VFS winner or a source_provider=-named loser. Drives the "is it live" wording.
-        bool editedIsWinner = place.Sources.Count > 0 && ReferenceEquals(chosen, place.Sources[0]);
+        bool editedIsWinner = IsWinner(place, chosen);
+        // Already there: answered before either lane, so no folder is cut, no file overwritten, no consent asked or spent.
+        if (outcome.Unchanged)
+            return NifSetResult.Fail(outcome.Error + $" Compared against the copy read: {chosenProv.Text}."
+                + (editedIsWinner ? "" : $" That copy is not the one the game loads; to make it win, use {ToolNames.Place}."), providers, profileName);
+        if (outcome.Error is not null) return NifSetResult.Fail(Refusal(outcome.Error, fromOps: true), providers, profileName);
+        var editedBytes = outcome.WrittenBytes!;
+        var report = outcome.Report!;
 
         // ---- IN-PLACE lane ----
         if (inPlace)
         {
-            // The lane overwrites the WINNING file with no backup, and its handshake is written about that file — so a copy the game is not loading is declined.
-            if (chosen.OffOrder)
+            // The lane overwrites the chosen loose copy in the active order (winner or named loser); both refusals state that copy's own facts.
+            if (chosenProv.Provenance is { } offOrder)
                 return NifSetResult.Fail(
-                    $"in-place edits the copy the game loads, but '{chosen.ProviderName}' supplied one it does not "
-                    + "(see the provenance note on a read). Drop in_place to write the edited mesh into a new houseCARL "
-                    + "folder instead (the default lane).", providers, profileName);
+                    "in-place edits the copy the game loads or a named copy in the active order (the winner, or an in-order "
+                    + $"copy source_provider= names), and the copy named is not in it: {offOrder}. Drop in_place to write the edited mesh into a "
+                    + "new houseCARL folder instead (the default lane).", providers, profileName);
             if (chosen.Kind != AssetKind.Loose || string.IsNullOrEmpty(chosen.LooseFilePath))
                 return NifSetResult.Fail(
-                    $"in-place needs a LOOSE copy to overwrite, but '{rel}' resolves to {chosen.ProviderName} ({KindLabel(chosen.Kind)}). " +
+                    "in-place needs a LOOSE copy to overwrite, but "
+                    + (editedIsWinner ? $"'{rel}' resolves to " : "the copy source_provider= names is ")
+                    + $"{chosen.ProviderName} ({KindLabel(chosen.Kind)}). " +
                     "Drop in_place to write a loose winning override into a new houseCARL folder instead (the default lane).", providers, profileName);
             var targetPath = chosen.LooseFilePath!;
             var meshName = Path.GetFileName(targetPath);
@@ -1045,7 +1251,8 @@ internal sealed partial class AssetLayers
             // The acknowledgement is recorded only once the overwrite has landed and verified, so neither the pre-flight nor a failed write spends the caller's one-time confirmation.
             bool already = _host.InPlaceConsent.IsAcknowledged(targetPath);
             if (!already && !acknowledge)
-                return NifSetResult.NeedsAck(NifInPlaceHandshakeText(meshName, targetPath), chosenProv, providers, profileName);
+                return NifSetResult.NeedsAck(NifInPlaceHandshakeText(meshName, targetPath), chosenProv, providers, place.Ambiguous, editedIsWinner,
+                    report, MergeWarnings(report.Warnings, warnings, null), profileName);
             bool owesConsent = !already && acknowledge;
 
             if (InPlaceConsent.ParentUnwritable(targetPath, out var why)) return NifSetResult.Fail(why, providers, profileName);
@@ -1079,10 +1286,15 @@ internal sealed partial class AssetLayers
 
         // ---- DEFAULT (new-folder) lane ----
         OutputLocations.RiderFolder rf;
-        try { rf = _output.ResolvePatchModFolder(patchName, into, "houseCARL_NifEdit", new OutputLocations.RiderNaming("patch", Noun: "edited mesh")); }
-        catch (InvalidOperationException ex) { return NifSetResult.Fail(ex.Message, providers, profileName); }
+        if (intoFolder is { } resolved) rf = resolved;
+        else
+        {
+            try { rf = _output.ResolvePatchModFolder(patchName, into, NifEditStem, NifEditNaming); }
+            catch (InvalidOperationException ex) { return NifSetResult.Fail(ex.Message, providers, profileName); }
+        }
 
         var dest = LooseListings.OnDisk(rf.OutputDir, rel);
+        PriorFile prior = PriorFile.None;
         try
         {
             if (AmethystStagingWrite.IsActive)
@@ -1092,12 +1304,15 @@ internal sealed partial class AssetLayers
                 try
                 {
                     var staged = Path.Combine(scratch, "edited.nif");
+                    prior = File.Exists(dest)
+                        ? AtomicFile.HoldsBytes(dest, editedBytes) ? PriorFile.SameBytes : PriorFile.Replaced
+                        : PriorFile.None;
                     File.WriteAllBytes(staged, editedBytes);
                     AmethystStagingWrite.PublishManagedArtifact(staged, dest, "asset");
                 }
                 finally { Directory.Delete(scratch, recursive: true); }
             }
-            else { Directory.CreateDirectory(Path.GetDirectoryName(dest)!); AtomicFile.WriteAllBytes(dest, editedBytes); }
+            else { Directory.CreateDirectory(Path.GetDirectoryName(dest)!); prior = AtomicFile.WriteAllBytes(dest, editedBytes); }
         }
         catch (Exception ex)
         {
@@ -1121,15 +1336,33 @@ internal sealed partial class AssetLayers
             && string.Equals(winSrc.ProviderName, AssetResolver.OverwriteLayerName, StringComparison.OrdinalIgnoreCase);
         // The folder just written into is already the winner — an into= re-edit. Sorting it above itself is not an instruction.
         bool winnerIsDestination = winSrc is not null
-            && string.Equals(winSrc.ProviderName, Path.GetFileName(rf.ModFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
-                             StringComparison.OrdinalIgnoreCase);
+            && string.Equals(winSrc.ProviderName, OutputLocations.FolderNameOf(rf.ModFolder), StringComparison.OrdinalIgnoreCase);
         // A BSA or the game's Data folder loses to any enabled mod's loose copy, at any priority.
         bool winnerLosesOnEnable = winSrc is not null && !winnerIsDestination
             && (winSrc.Kind == AssetKind.Bsa
                 || string.Equals(winSrc.ProviderName, AssetResolver.DataLayerName, StringComparison.OrdinalIgnoreCase));
-        return NifSetResult.OkNewFolder(rel, chosenProv, providers, place.Ambiguous, report, rf.ModFolder, rf.CreatedFresh, winner, MergeWarnings(report.Warnings, warnings, null), profileName)
+        // What became of a copy the folder already held, from the pick and from what the write found there.
+        var folderCopy = IsIntoCopy(chosen) ? NifFolderCopy.Edited
+                       : prior == PriorFile.Replaced ? NifFolderCopy.Replaced
+                       : NifFolderCopy.None;
+        return NifSetResult.OkNewFolder(rel, chosenProv, providers, place.Ambiguous, editedIsWinner, report, rf.ModFolder, rf.CreatedFresh, winner, MergeWarnings(report.Warnings, warnings, null), profileName)
             with { WinnerIsOverwrite = winnerIsOverwrite, WinnerIsDestination = winnerIsDestination,
-                   WinnerLosesOnEnable = winnerLosesOnEnable };
+                   WinnerLosesOnEnable = winnerLosesOnEnable, FolderState = rf.Standing.State,
+                   SortNeed = rf.Standing.SortAbove(winSrc?.ProviderName), FolderCopy = folderCopy };
+    }
+
+    const string NifEditStem = "houseCARL_NifEdit";
+    static readonly OutputLocations.RiderNaming NifEditNaming = new("patch", Noun: "edited mesh");
+
+    /// <summary>The into= folder's own copy of <paramref name="rel"/> through the one source policy, the order first and
+    /// then the folder on disk; neither field set when it holds none or MO2 hides it, and a refusal when it would not read.</summary>
+    static (PlacementSource? Source, string? Error) IntoFolderCopy(AssetResolver.AssetView view, PlacementResolution place, string rel, string folder)
+    {
+        var pick = AssetSourceSelection.Select(place, AssetSourceChoice.Named(folder), n => view.TryResolveOffOrderProvider(n, rel));
+        if (pick.Verdict == AssetSourceVerdict.Selected) return (pick.Source, null);
+        if (pick.OffOrderReason != OffOrderReason.FolderUnreadable) return (null, null);
+        return (null, $"could not read '{folder}', the into= folder, for its copy of '{rel}' ('{pick.OffOrderUnreadableName}': "
+                    + $"{pick.OffOrderUnreadableCause}). Nothing was written.");
     }
 
     /// <summary>Merge the write report's notes with the asset-layer warnings and an optional extra, so a disclosure cannot vanish by riding the other lane's list.</summary>
@@ -1145,7 +1378,8 @@ internal sealed partial class AssetLayers
     /// <summary>The mesh-specific in-place consent prompt: it shares its lead with the plugin handshake and diverges after it, because a mesh write is a whole-file re-serialization.</summary>
     string NifInPlaceHandshakeText(string meshName, string path) =>
         InPlaceConsent.HandshakeLead(meshName, path, "mesh", "overwrites") +
-        "  • The written mesh is a WHOLE-FILE re-serialization through NiflySharp's canonical writer (the way NifSkope / BodySlide rewrite a mesh on save), NOT a byte-surgical patch — then VERIFIED (only the value you edited changed; it reloads as a valid SE mesh).\n" +
+        "  • The written mesh is a WHOLE-FILE re-serialization through NiflySharp's writer, in the file's own block order (the way NifSkope / BodySlide rewrite a mesh on save), NOT a byte-surgical patch — then VERIFIED (the edit changed only the block(s) it targets, plus the header for a path-string swap or a rename; every shape that shares an edited block changes with it, named above; it reloads as a valid SE mesh).\n" +
+        "  • The save itself can change other blocks too (a skinned shape's partition layout, empty child slots): each one this save makes is listed above under '" + NifSetWire.SaveChangesHeading + "' (no such line: it changes none), and is written as listed, with no backup. Nothing is written yet; the acknowledged call reads the mesh again and writes what it measures then.\n" +
         "  • It still refuses if the mesh can't be parsed or isn't a Skyrim SE stream.\n" +
         "  • The default lane (a NEW mod folder, originals untouched) stays the recommended way — this is the explicit opt-in.\n" +
         "Re-call the SAME edit with acknowledge=true to proceed.";
@@ -1185,7 +1419,7 @@ internal sealed partial class AssetLayers
             {
             foreach (var req in requests)
             {
-                var r = PlaceOne(req, view, captured.ModsRootOrNull, rf.OutputDir, scratch);
+                var r = PlaceOne(req, view, captured.ModsRootOrNull, rf.OutputDir, scratch, rf.Standing);
                 results.Add(r);
             }
 
@@ -1269,7 +1503,7 @@ internal sealed partial class AssetLayers
     /// <summary>Place one asset: validate the destination rel-path, get the source bytes, and write them atomically
     /// under <paramref name="outDir"/>. Reports the CURRENT winner, because the placed file does not win until enabled.
     /// <paramref name="modsRoot"/> is from the same capture as <paramref name="view"/>.</summary>
-    PlaceResult PlaceOne(PlaceRequest req, AssetResolver.AssetView view, string? modsRoot, string outDir, string? writeDir = null)
+    PlaceResult PlaceOne(PlaceRequest req, AssetResolver.AssetView view, string? modsRoot, string outDir, string? writeDir, ModListStanding standing)
     {
         string rel;
         try { rel = AssetResolver.ValidateRelPath(req.AssetPath); }
@@ -1282,7 +1516,7 @@ internal sealed partial class AssetLayers
             && string.Equals(winnerSrc.ProviderName, AssetResolver.OverwriteLayerName, StringComparison.OrdinalIgnoreCase);
         // The destination folder is ALREADY the winner — a re-place. Sorting it above itself is not an instruction.
         bool winnerIsDestination = winnerSrc is not null
-            && string.Equals(winnerSrc.ProviderName, Path.GetFileName(outDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+            && string.Equals(winnerSrc.ProviderName, OutputLocations.FolderNameOf(outDir),
                              StringComparison.OrdinalIgnoreCase);
         // The other end of the root list: a placed loose copy beats a BSA or Data on enable, at any mod priority.
         bool winnerLosesOnEnable = winnerSrc is not null && !winnerIsDestination
@@ -1383,12 +1617,22 @@ internal sealed partial class AssetLayers
 
         // ---- crash-atomic place under the owned folder (originals untouched; same-volume staging done in the core) ----
         var dest = LooseListings.OnDisk(writeDir ?? outDir, rel);
+        PriorFile prior;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            AtomicFile.WriteAllBytes(dest, bytes);
+            if (writeDir is not null)
+            {
+                var actual = LooseListings.OnDisk(outDir, rel);
+                prior = File.Exists(actual)
+                    ? (AtomicFile.HoldsBytes(actual, bytes) ? PriorFile.SameBytes : PriorFile.Replaced)
+                    : PriorFile.None;
+                AtomicFile.WriteAllBytes(dest, bytes);
+            }
+            else prior = AtomicFile.WriteAllBytes(dest, bytes);
         }
-        catch (Exception ex) { return PlaceResult.Fail(rel, $"could not write '{rel}' into the patch folder: {ex.Message}", winner); }
+        catch (Exception ex)
+            { return PlaceResult.Fail(rel, ex is TargetHeldOpenException ? ex.Message : $"could not write '{rel}' into the patch folder: {ex.Message}", winner); }
 
         // ---- integrity: truncation / short-write detection, not a content hash — the swap is atomic ----
         long size; try { size = new FileInfo(dest).Length; } catch { size = -1; }
@@ -1398,7 +1642,8 @@ internal sealed partial class AssetLayers
         return new PlaceResult(rel, true, bytes.Length, sourceDesc, winner, null)
             { SourceOffOrderProvider = offOrderProvider, SourceOffOrderOwnerEnabled = offOrderOwnerEnabled, SourceOffOrderKind = offOrderKind,
               WinnerIsOverwrite = winnerIsOverwrite, WinnerIsDestination = winnerIsDestination,
-              WinnerLosesOnEnable = winnerLosesOnEnable };
+              WinnerLosesOnEnable = winnerLosesOnEnable,
+              FolderState = standing.State, SortNeed = standing.SortAbove(winnerSrc?.ProviderName), Prior = prior };
     }
 
     /// <summary>Read an ON-DISK source= the caller named exactly: an archive-plus-entry pair, a '.bsa' path (the entry
