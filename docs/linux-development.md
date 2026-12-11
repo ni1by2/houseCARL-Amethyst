@@ -1,6 +1,6 @@
 # Linux / Amethyst development
 
-The source build and CI target Ubuntu 24.04 x64. Version 2.2.3 supports API 13, engine 1, schema 9/rules 13 and schema 10/rules 14, 15, 18 and 19. CI builds four separately pinned readers. All four modules are required to assemble the package. Amethyst 2.6.3/rules 18 reuses the rules-15 reader; stable 2.6.4/rules 19 requires its matching reader. The [compatibility policy](architecture/amethyst-shared-reader-compatibility.md) explains the mappings.
+The source build and CI target Ubuntu 24.04 x64. Version 2.2.3 supports engine-1 catalogs at schema 9/rules 13 and schema 10/rules 14, 15, 18 and 19. CI builds four separately pinned API 13 readers. All four modules are required to assemble the package. Amethyst 2.6.3/rules 18 reuses the rules-15 reader; stable 2.6.4/rules 19 requires its matching reader. The [compatibility policy](architecture/amethyst-shared-reader-compatibility.md) explains the mappings.
 
 For the 2.2.3 Linux preview downloads, use the [installation guide](linux-install.md). The [integration and release record](upstream-220-linux-integration.md) and [runtime verification](testing/amethyst-runtime-compatibility-2026-11-10.md) list the completed checks. Source builds require the .NET 10 SDK; the Linux archive bundles its runtime. Asset Walk remains included.
 

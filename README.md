@@ -12,11 +12,11 @@ Version 2.2.3 is a Linux preview prerelease that ports fixes and texture inspect
 
 ### Linux / Amethyst preview
 
-- Linux x64, Python 3.12 or newer, and Amethyst. Tested native contracts are API 13 with schema 9/rules 13 (stable 2.5.4), schema 10/rules 14 (2.6.0-beta.7), schema 10/rules 15 (2.6.2-beta.3), schema 10/rules 18 (2.6.3), and schema 10/rules 19 (2.6.4, including the tested betas), all at engine revision 1. Other contracts refuse until verified.
+- Linux x64, Python 3.12 or newer, and Amethyst. Supported saved catalogs use schema 9/rules 13 (stable 2.5.4), schema 10/rules 14 (2.6.0-beta.7), schema 10/rules 15 (2.6.2-beta.3), schema 10/rules 18 (2.6.3), and schema 10/rules 19 (2.6.4, including the tested betas), all at engine revision 1. Other contracts refuse until verified.
 - The operating-system runtime libraries listed in the [Linux installation guide](https://github.com/ni1by2/houseCARL-Amethyst/blob/v2.2.3/docs/linux-install.md). The package includes the .NET runtime, Amethyst's native filegraph component and native Papyrus utilities.
 - Claude Code or OpenAI Codex to host the MCP server.
 
-Version 2.2.3 bundles four pinned native readers for five verified producer contracts. Amethyst 2.6.3 reuses the rules-15 reader; stable 2.6.4 uses its matching rules-19 reader.
+Version 2.2.3 bundles four API 13 native readers for five verified catalog contracts. Amethyst 2.6.3 reuses the rules-15 reader. The rules-19 reader works with stable 2.6.4 and passed saved-profile and refresh checks with the API 14 producer in 2.6.4-beta.7.
 It also handles absent archive names in Skyrim's default INI without a blanket
 vanilla BSA coverage warning. Unreadable sources still report failures.
 The adapter continues to read Amethyst's saved snapshot; the headless API refactor is deferred.
@@ -305,4 +305,4 @@ Version 2.2.3 supports Amethyst 2.6.3/rules-18 and stable 2.6.4/rules-19 alongsi
 
 To evaluate a later Amethyst release, use the [compatibility test guide](https://github.com/ni1by2/houseCARL-Amethyst/blob/v2.2.3/docs/amethyst-compatibility-testing.md). It explains the GitHub Actions workflow, local runs with an extracted release, and how to interpret native-reader comparisons separately from runtime acceptance. These tests use synthetic profiles and do not touch your installed modlist. They do not automatically enable an unsupported revision or prove live deployment/gameplay compatibility.
 
-Maintainers should use the [current branch's test guide](docs/amethyst-compatibility-testing.md) for the latest suite, including automatic filegraph-refresh checks. Stable Amethyst 2.6.4 uses the same API-13/schema-10/engine-1/rules-19 contract and native tree as the tested betas; see the [current integration record](docs/upstream-220-linux-integration.md).
+Maintainers should use the [current branch's test guide](docs/amethyst-compatibility-testing.md) for the latest suite, including automatic filegraph-refresh checks. The guide describes how the suite compares producer and reader API versions.
