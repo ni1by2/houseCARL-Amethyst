@@ -1,8 +1,8 @@
 # Install the Linux 2.2.3 preview
 
-Version [2.2.3 is a prerelease (Linux preview)](https://github.com/ni1by2/houseCARL-Amethyst/releases/tag/v2.2.3), targeting Ubuntu 24.04 x64. Python 3.12 or newer is required. It supports API 13 at engine revision 1 with schema 9/rules 13 and schema 10/rules 14, 15, 18 and 19. Four native readers cover Amethyst 2.5.4, 2.6.0-beta.7/2.6.1, 2.6.2-beta.3, 2.6.3 and 2.6.4-beta.1; the same rules-19 contract was also verified with 2.6.4-beta.4 and stable 2.6.4. The [compatibility policy](https://github.com/ni1by2/houseCARL-Amethyst/blob/v2.2.3/docs/architecture/amethyst-shared-reader-compatibility.md) explains why 2.6.3 reuses a reader and the beta needs its own. Other contracts refuse until verified.
+Version [2.2.3 is a prerelease (Linux preview)](https://github.com/ni1by2/houseCARL-Amethyst/releases/tag/v2.2.3), targeting Ubuntu 24.04 x64. Python 3.12 or newer is required. It reads engine-1 catalogs at schema 9/rules 13 and schema 10/rules 14, 15, 18 and 19 through four bundled API 13 readers. Four native readers cover Amethyst 2.5.4, 2.6.0-beta.7/2.6.1, 2.6.2-beta.3, 2.6.3 and 2.6.4-beta.1; the same rules-19 contract was also verified with 2.6.4-beta.4 and stable 2.6.4. The [compatibility policy](https://github.com/ni1by2/houseCARL-Amethyst/blob/v2.2.3/docs/architecture/amethyst-shared-reader-compatibility.md) explains why 2.6.3 reuses a reader and the beta needs its own. Other contracts refuse until verified.
 
-The [upstream integration PR](https://github.com/ni1by2/houseCARL-Amethyst/pull/30) records the Linux build and compatibility checks. Amethyst 2.6.4-beta.7 passed saved-profile and refresh checks using the bundled rules-19 reader. See the [compatibility report guide](amethyst-compatibility-testing.md#comparing-different-producer-and-reader-api-versions).
+The [upstream integration PR](https://github.com/ni1by2/houseCARL-Amethyst/pull/30) records the Linux build and compatibility checks. Amethyst 2.6.4-beta.7 uses an API 14 producer and passed saved-profile and refresh checks using the bundled rules-19 reader. See the [compatibility report guide](https://github.com/ni1by2/houseCARL-Amethyst/blob/v2.2.3/docs/amethyst-compatibility-testing.md#comparing-different-producer-and-reader-api-versions).
 
 Version 2.1.5 fixes connection failures when disabled plugins remain in `loadorder.txt` but are absent from `plugins.txt`. Upgrade houseCARL without deleting those order entries or enabling the disabled mods. Forced masters, installed Creation Club plugins and explicitly INI-loaded archives remain supported. The [activation contract](https://github.com/ni1by2/houseCARL-Amethyst/blob/v2.2.3/docs/architecture/amethyst-plugin-activation.md) describes the rules.
 
@@ -14,7 +14,7 @@ Download these three assets from **the same release** into a new directory:
 
 ## Changes in 2.2.3
 
-This preview adds [DDS texture inspection and PNG export](architecture/textures.md). Repeat edits to a mesh can build on the staged copy. BSA extraction preserves existing files, and plugin writes validate staged output before publication. Read the [2.2 migration guide](upstream-220-linux-integration.md) if you are upgrading from 2.1.5 or earlier. Restart each MCP host after upgrading so it loads the new tool schemas and skills.
+This preview adds [DDS texture inspection and PNG export](https://github.com/ni1by2/houseCARL-Amethyst/blob/v2.2.3/docs/architecture/textures.md). Repeat edits to a mesh can build on the staged copy. BSA extraction preserves existing files, and plugin writes validate staged output before publication. Read the [2.2 migration guide](upstream-220-linux-integration.md) if you are upgrading from 2.1.5 or earlier. Restart each MCP host after upgrading so it loads the new tool schemas and skills.
 
 ## Quick start
 
