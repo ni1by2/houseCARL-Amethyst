@@ -19,9 +19,7 @@ A normal user upgrading to a version already listed in the [installation guide](
 5. Open the completed run's **Artifacts** section and download `amethyst-compatibility-candidate`. Inspect `report.json`, `producer-oracle.json` and `container.log`. The three control artifacts help show whether the test environment worked.
 6. Share the workflow URL and candidate report when requesting compatibility support. Include the exact Amethyst version. Do not change the runtime revision check based only on a green job.
 
-The workflow deliberately uses the checksum-pinned **houseCARL 2.1.3 baseline**, even after 2.1.4 was released. It measures against that fixed historical server/readers and does not test your installed server. For 2.6.3 its baseline server reports `blocked_by_contract`, although 2.1.4 supports it. For 2.6.4-beta.1 the older readers return wrong winner identities in the case-distinct archive fixture, so a failed candidate comparison is expected. The matching rules-19 reader and 2.1.4 runtime were verified separately in the [runtime record](testing/amethyst-runtime-compatibility-2026-11-10.md).
-
-To compare a newer Amethyst revision with the actual **2.1.5** package, use the local procedure and supply its extracted `server` directory. That tests its runtime admission as well as all its bundled readers. Older bundled readers can still fail while the runtime's mapped reader passes; read those sections separately. Updating the workflow's fixed baseline is a separate, explicit release decision.
+The workflow uses the checksum-pinned [houseCARL 2.2.3 Linux preview](https://github.com/ni1by2/houseCARL-Amethyst/releases/tag/v2.2.3). Its default candidate is Amethyst 2.6.3, which the baseline accepts. Older bundled readers can disagree on provider identities while the server and its selected reader work. For a different houseCARL build, extract that package and pass its `server` directory to the local procedure.
 
 ## Run locally
 
@@ -32,7 +30,7 @@ docker build -t housecarl-amethyst-compatibility \
   -f scripts/probes/amethyst-compatibility.Dockerfile scripts/probes
 ```
 
-Check out the desired Amethyst tag or commit in a separate clean source tree. Build its native component using that revision's documented build procedure in an Ubuntu 24.04 builder with Rust/Cargo and its build dependencies. The resulting extension must load on the suite's Ubuntu 24.04 runtime; a module built against a newer host glibc can fail before any comparison. Such a setup failure does not establish an adapter bug. Supply the resulting `libamethyst_filegraph.so` or `amethyst_filegraph.abi3.so`, plus the complete `server` directory extracted from a checksum-verified [2.1.5 Linux release](https://github.com/ni1by2/houseCARL-Amethyst/releases/tag/v2.1.5). Extraction for this test does not install or register the package:
+Check out the desired Amethyst tag or commit in a separate clean source tree. Build its native component using that revision's documented build procedure in an Ubuntu 24.04 builder with Rust/Cargo and its build dependencies. The resulting extension must load on the suite's Ubuntu 24.04 runtime; a module built against a newer host glibc can fail before any comparison. Such a setup failure does not establish an adapter bug. Supply the resulting `libamethyst_filegraph.so` or `amethyst_filegraph.abi3.so`, plus the complete `server` directory extracted from a checksum-verified [Linux preview release](https://github.com/ni1by2/houseCARL-Amethyst/releases). Extraction for this test does not install or register the package:
 
 ```sh
 python3 scripts/probes/run_amethyst_compatibility.py \
@@ -42,7 +40,7 @@ python3 scripts/probes/run_amethyst_compatibility.py \
   --output /absolute/path/to/new-comparison-report
 ```
 
-Bundled native readers are discovered from that server directory. Add `--reader NAME=/absolute/path/to/reader.so` for another candidate reader. `--image` selects an equivalent prebuilt test image. The workflow fixes the reader baseline to the checksum-verified 2.1.3 Linux release, while local runs can select a later verified package explicitly. Updating that baseline is a deliberate houseCARL release decision, not a change required for each Amethyst update.
+Bundled native readers are discovered from that server directory. Add `--reader NAME=/absolute/path/to/reader.so` for another candidate reader. `--image` selects an equivalent prebuilt test image.
 
 The host verifies that Amethyst's `src` and `native` trees match their commit. It then mounts source, readers and server read-only in an offline container with disposable HOME/XDG directories. Only the new report directory is writable on the host. The suite never opens an installed Amethyst profile, registers an MCP host or installs a package. Upstream fixture code executes inside that container. Downloading dependencies and compiling the producer happen separately; use a disposable builder for those steps too.
 
