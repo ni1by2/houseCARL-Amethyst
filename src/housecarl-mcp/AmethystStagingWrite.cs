@@ -224,20 +224,27 @@ internal sealed class AmethystStagingWrite : IDisposable
             ["outputs"] = outputs, ["deployment_verified"] = false,
             ["next_step"] = nextStep
         };
+        AttachEvidence(result, _managed ? "amethyst_staging" : "external_export", metadata,
+            _managed ? "Output recorded in Amethyst staging; pending deployment." : "External export transaction completed.");
+    }
+
+    static void AttachEvidence(CallToolResult result, string key, JsonObject evidence, string text)
+    {
         foreach (var block in result.Content.OfType<TextContentBlock>())
         {
             JsonObject? json = null;
             try { json = JsonNode.Parse(block.Text) as JsonObject; }
             catch (JsonException) { /* Text replies retain their normal format. */ }
             if (json is not null)
-            { json[_managed ? "amethyst_staging" : "external_export"] = metadata.DeepClone(); block.Text = json.ToJsonString(); }
-            else block.Text += _managed
-                ? "\n\nOutput recorded in Amethyst staging; pending deployment. " + metadata["next_step"]!.GetValue<string>()
-                : "\n\nExternal export transaction completed. " + metadata["next_step"]!.GetValue<string>();
+            {
+                json[key] = evidence.DeepClone();
+                block.Text = json.ToJsonString();
+            }
+            else block.Text += "\n\n" + text + " " + evidence["next_step"]!.GetValue<string>();
         }
         var structured = result.StructuredContent is { ValueKind: JsonValueKind.Object } value
             ? JsonNode.Parse(value.GetRawText())!.AsObject() : new JsonObject();
-        structured[_managed ? "amethyst_staging" : "external_export"] = metadata.DeepClone();
+        structured[key] = evidence.DeepClone();
         result.StructuredContent = JsonSerializer.SerializeToElement(structured);
     }
 
@@ -312,12 +319,8 @@ internal sealed class AmethystStagingWrite : IDisposable
                     ? "The failed write was rolled back. No game-visible success is claimed."
                     : "Review the transaction journal before continuing."
         };
-        foreach (var block in result.Content.OfType<TextContentBlock>())
-            block.Text += $"\n\nAmethyst transaction {journal.Id}: {state}. " + evidence["next_step"]!.GetValue<string>();
-        var structured = result.StructuredContent is { ValueKind: JsonValueKind.Object } value
-            ? JsonNode.Parse(value.GetRawText())!.AsObject() : new JsonObject();
-        structured[managed ? "amethyst_staging" : "external_export"] = evidence;
-        result.StructuredContent = JsonSerializer.SerializeToElement(structured);
+        AttachEvidence(result, managed ? "amethyst_staging" : "external_export", evidence,
+            $"Amethyst transaction {journal.Id}: {state}.");
     }
 
     HousecarlCore.AmethystTransactionOutcome AbortTransaction()

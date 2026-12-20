@@ -364,14 +364,19 @@ public sealed class ErrorEnvelopeWireTests(ServerFixture s)
     {
         var r = s.Call(ToolNames.Records, """{"format":"json"}""");
         Assert.True(r.IsError, r.Describe());
-        if (OperatingSystem.IsLinux())
-            Assert.Contains(ServerFixture.ConfigPrompt, r.Text);
-        else
-        {
-            var e = TypedResult.Error(r.Text);
-            Assert.Equal(ErrorCodes.Mo2NotConfigured, e.Code);
-            Assert.Contains(ServerFixture.ConfigPrompt, e.Text);
-        }
+        var e = TypedResult.Error(r.Text);
+        Assert.Equal(OperatingSystem.IsLinux() ? ErrorCodes.Refused : ErrorCodes.Mo2NotConfigured, e.Code);
+        Assert.Contains(ServerFixture.ConfigPrompt, e.Text);
+    }
+
+    [Fact]
+    public void AnAmethystWriteRefusedBeforeTheBodyHonorsFormatJson()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+
+        var r = s.Call(ToolNames.Apply, """{"format":"json","ops":[]}""");
+        Assert.True(r.IsError, r.Describe());
+        Assert.Equal(ErrorCodes.AmethystSnapshotRequired, TypedResult.Error(r.Text).Code);
     }
 
     // probe: the moved tool's config prompt reaches the client as isError and the coded error
