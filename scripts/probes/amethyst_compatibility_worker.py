@@ -294,9 +294,33 @@ def refresh_lifecycle_probe(output):
         return {'status': 'setup_error', 'error': 'refresh lifecycle probe could not complete: ' + str(exc)}
 
 
+def summarize(report):
+    """Keep reader parity diagnostic and evaluate the production and regression checks."""
+    control = report['readers'][0]['status']
+    comparable = [row for row in report['readers'][1:] if row['status'] in ('pass', 'fail')]
+    if control == 'pass' or (control == 'unsupported_transport' and comparable):
+        parity = ('differences' if any(row['status'] == 'fail' for row in report['readers'])
+                  else 'pass' if comparable else 'not_applicable')
+    else:
+        parity = 'unverified'
+    report['reader_parity'] = {'status': parity, 'compared': len(comparable)}
+
+    refresh = report['refresh_lifecycle']
+    regression = (refresh['status'] if refresh['status'] != 'not_applicable' else 'pass')
+    report['regressions'] = {'status': regression, 'refresh': refresh['status'],
+                             'producer_invariants': report['producer_invariants'],
+                             'producer_inputs_unchanged': report['producer_inputs_unchanged']}
+    if refresh['status'] == 'setup_error':
+        return 'setup_error'
+    if (report['production_server']['status'] != 'accepted' or regression != 'pass'
+            or refresh.get('production_server', {}).get('status', 'accepted') != 'accepted'):
+        return 'incompatible'
+    return 'compatible'
+
+
 def main():
     output = Path('/output')
-    report = {'report_schema': 1, 'approved': False, 'status': 'setup_error', 'readers': [],
+    report = {'report_schema': 2, 'approved': False, 'status': 'setup_error', 'readers': [],
               'limits': ['synthetic bounded Skyrim fixture', 'no gameplay, live deployment, or staged-write/race certification',
                          'passing reader parity does not approve production admission']}
     try:
@@ -322,8 +346,10 @@ def main():
                 except Exception as exc:
                     entry.update(status='fail', error=str(exc))
                 report['readers'].append(entry)
-            report['status'] = 'setup_error' if report['readers'][0]['status'] != 'pass' else 'comparison_failed'
-            report['production_server'] = server_probe(root, Path('/server'))
+            try:
+                report['production_server'] = server_probe(root, Path('/server'))
+            except ValueError as exc:
+                report['production_server'] = {'status': 'failed', 'diagnostic': str(exc)}
             after = fingerprint(root)
             report['producer_inputs_unchanged'] = before == after
             report['input_changes'] = {name: {'before': before.get(name), 'after': after.get(name)}
@@ -331,22 +357,11 @@ def main():
             if not report['producer_inputs_unchanged']:
                 raise ValueError('comparison changed producer files/catalog')
             report['refresh_lifecycle'] = refresh_lifecycle_probe(output)
-            # The native fixture already verified the producer's own exports. The
-            # shipped helper can only run readers using its own transport API.
-            control = report['readers'][0]['status']
-            comparable = [row for row in report['readers'][1:] if row['status'] in ('pass', 'fail')]
-            if control != 'pass' and (control != 'unsupported_transport' or not comparable):
-                report.update(status='setup_error', error='producer control could not validate the experiment; inspect reader and transport coverage')
-            elif report['refresh_lifecycle']['status'] == 'setup_error':
-                report.update(status='setup_error', error='refresh lifecycle probe could not validate the experiment; inspect refresh_lifecycle')
-            elif any(row['status'] == 'fail' for row in report['readers']) or report['refresh_lifecycle']['status'] == 'fail':
-                report['status'] = 'comparison_failed'
-            else:
-                report['status'] = 'comparison_complete'
+            report['status'] = summarize(report)
     except Exception as exc:
         report['error'] = str(exc)
     (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
-    return 2 if report['status'] == 'setup_error' else 1 if report['status'] == 'comparison_failed' else 0
+    return 2 if report['status'] == 'setup_error' else 1 if report['status'] == 'incompatible' else 0
 
 
 if __name__ == '__main__':

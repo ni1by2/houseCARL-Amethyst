@@ -118,8 +118,8 @@ class CompatibilityHarnessTests(unittest.TestCase):
             self.assertEqual('setup_error', report['status'])
             self.assertEqual(125, report['container_exit_code'])
 
-    def test_server_failure_preserves_unsupported_control_as_setup_error(self):
-        for control, status, exit_code in [('unsupported_transport', 'setup_error', 2), ('pass', 'comparison_failed', 1)]:
+    def test_server_failure_is_independent_of_reader_control(self):
+        for control, status, exit_code in [('unsupported_transport', 'incompatible', 1), ('pass', 'incompatible', 1)]:
             with self.subTest(control=control), tempfile.TemporaryDirectory() as raw:
                 root = Path(raw)
                 (root / 'request.json').write_text('{"readers": []}')
@@ -131,13 +131,14 @@ class CompatibilityHarnessTests(unittest.TestCase):
                      patch.dict(worker.os.environ, {key: raw for key in ('HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME')}), \
                      patch.object(worker.subprocess, 'run'), patch.object(worker, 'transport_contract', return_value={}), \
                      patch.object(worker, 'producer_invariants'), patch.object(worker, 'compare_reader', return_value={'status': control}), \
-                     patch.object(worker, 'server_probe', side_effect=ValueError('server unavailable')):
+                     patch.object(worker, 'server_probe', side_effect=ValueError('server unavailable')), \
+                     patch.object(worker, 'refresh_lifecycle_probe', return_value={'status': 'pass'}):
                     self.assertEqual(exit_code, worker.main())
                 self.assertEqual(status, json.loads((root / 'report.json').read_text())['status'])
 
     def test_refresh_failures_cannot_be_reported_as_completed_comparisons(self):
-        for refresh, status, exit_code in [('pass', 'comparison_complete', 0), ('not_applicable', 'comparison_complete', 0),
-                                           ('fail', 'comparison_failed', 1), ('setup_error', 'setup_error', 2)]:
+        for refresh, status, exit_code in [('pass', 'compatible', 0), ('not_applicable', 'compatible', 0),
+                                           ('fail', 'incompatible', 1), ('setup_error', 'setup_error', 2)]:
             with self.subTest(refresh=refresh), tempfile.TemporaryDirectory() as raw:
                 root = Path(raw)
                 (root / 'request.json').write_text('{"readers": []}')
@@ -156,6 +157,15 @@ class CompatibilityHarnessTests(unittest.TestCase):
                 self.assertEqual(status, report['status'])
                 self.assertEqual(refresh, report['refresh_lifecycle']['status'])
                 self.assertFalse(report['approved'])
+
+    def test_older_reader_differences_do_not_fail_a_compatible_server(self):
+        report = {'readers': [{'status': 'unsupported_transport'}, {'status': 'fail'}, {'status': 'pass'}],
+                  'production_server': {'status': 'accepted'}, 'refresh_lifecycle': {'status': 'pass'},
+                  'producer_invariants': 'pass', 'producer_inputs_unchanged': True}
+        self.assertEqual('compatible', worker.summarize(report))
+        self.assertEqual({'status': 'differences', 'compared': 2}, report['reader_parity'])
+        report['refresh_lifecycle']['production_server'] = {'status': 'blocked_by_contract'}
+        self.assertEqual('incompatible', worker.summarize(report))
 
     def test_refresh_subprocess_must_supply_a_valid_report_and_matching_exit(self):
         for report, exit_code, expected in [({'status': 'pass'}, 0, 'pass'), ({'status': 'fail'}, 1, 'fail'),

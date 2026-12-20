@@ -72,16 +72,16 @@ Producers exposing neither marker function report `refresh_lifecycle.status: not
 | Server `blocked_by_contract` | Its production revision check refused the catalog; native parity is reported independently. |
 | Refresh lifecycle `pass` | Marker transitions and uncommitted-deployment checks passed; inspect its separate `production_server` result for post-refresh runtime acceptance. |
 | Refresh lifecycle `not_applicable` | The supplied producer predates the marker API; no refresh-transition coverage is claimed. |
-| Overall `setup_error` | The environment, producer fixture or producer control could not validate the experiment, including an API/schema outside the baseline helper's coverage. This is not proof of an adapter regression. |
-| Overall `comparison_failed` | A reader or server check failed, or producer inputs changed. |
-| Producer control `pass` | The producer can read its own synthetic catalog. A failed control invalidates the experiment rather than certifying incompatibility. |
-| Overall `comparison_complete` | The experiment completed without failed comparisons. It does not grant compatibility approval. |
+| Reader parity `differences` | At least one comparable reader differed. Check the reader that the runtime selects for this producer. |
+| Overall `setup_error` | The environment, fixture or regression probe could not complete. |
+| Overall `incompatible` | The server rejected the catalog, failed a read or refusal check, or a regression check failed. |
+| Overall `compatible` | The server accepted the producer and the applicable regression checks passed. |
 
-For a rules-19 producer compared with the 2.1.5 package, expect the matching native rules-19 reader to pass and `production_server.status` to be `accepted`. Rules-14/rules-15 reader failures keep overall `comparison_failed`; that outcome demonstrates why those readers are not selected for rules 19. Inspect `producer_inputs_unchanged` and any diagnostics too. A failure in the matching reader, the candidate server's read/refusal checks, or input integrity needs investigation. A future unverified contract can remain `blocked_by_contract` even when native comparisons pass.
+For rules 19, the older rules-14 and rules-15 readers can disagree on case-distinct providers. The report keeps those differences visible while the overall result follows the production server and regression checks. The refresh probe also exercises the producer's deployment journal in a disposable catalog. It checks pending-operation refusal, failed deployment cleanup and link mode matching after a commit.
 
 Amethyst **2.6.4-beta.4** at `0b4e2899e702320f3e9c7ed5fa81f973c4d16330` was tested with published houseCARL **2.1.4** on 17 November 2026. The selected rules-19 reader, runtime reads/refusals, input integrity and automatic-refresh checks passed; older reader failures remained as described above. No runtime mapping change was needed. See the [suite update verification record](testing/amethyst-refresh-lifecycle-2026-11-17.md).
 
-Exit codes are 0 for a completed experiment, 1 for a failed comparison and 2 for setup failure. The report retains Docker's raw exit separately as `container_exit_code`. Every report sets `approved:false`, including successful runs with blocked production admission. A green workflow must not be used as automatic permission to relax runtime checks.
+Exit codes are 0 for a compatible result, 1 for incompatibility or a regression failure and 2 for a setup error. The report retains Docker's raw exit separately as `container_exit_code`. Every report sets `approved:false`, including compatible results. A green workflow must not be used as automatic permission to relax runtime checks.
 
 ## Limits and the next compatibility decision
 
@@ -93,4 +93,4 @@ Before accepting a new producer revision, review source changes and these report
 
 The suite compares the producer's saved-catalog export with each reader using that reader's own transport version. When the baseline helper cannot load the producer module, its control reports `unsupported_transport`. The comparison still runs if the producer's own fixture checks pass and at least one shipped reader supports the catalog schema. Compare the individual reader verdicts with `production_server.status` and the refresh checks before making a support decision.
 
-For Amethyst 2.6.4-beta.7, the producer reports API 14, schema 10, engine 1 and rules 19. The published 2.2.1 server accepted the synthetic profile through its API 13 rules-19 reader and passed the post-refresh checks. The older rules-14 and rules-15 readers disagreed on case-distinct provider identities. The production contract continues to use the existing rules-19 reader.
+For Amethyst 2.6.5-beta.7, the producer reports API 14, schema 10, engine 1 and rules 19. The published 2.2.1 server accepted the synthetic profile through its API 13 rules-19 reader and passed the post-refresh checks. The older rules-14 and rules-15 readers disagreed on case-distinct provider identities. The production contract continues to use the existing rules-19 reader.

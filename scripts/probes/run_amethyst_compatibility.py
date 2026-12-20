@@ -45,7 +45,7 @@ def main():
             raise ValueError('supply at least one reader with unique names')
         repo = Path(__file__).resolve().parents[2]
         output.mkdir(parents=True)
-        request = {'report_schema': 1, 'producer_commit': commit, 'producer_extension_sha256': digest(extension),
+        request = {'report_schema': 2, 'producer_commit': commit, 'producer_extension_sha256': digest(extension),
                    'server_sha256': digest(server / 'housecarl-mcp.dll'), 'helper_sha256': digest(server / 'amethyst_snapshot.py'),
                    'created_at': datetime.now(timezone.utc).isoformat(),
                    'suite_commit': subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip(),
@@ -69,12 +69,12 @@ def main():
             result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
         report_path = output / 'report.json'
         if not report_path.exists():
-            report = {'report_schema': 1, 'status': 'setup_error', 'approved': False,
+            report = {'report_schema': 2, 'status': 'setup_error', 'approved': False,
                       'error': 'container did not produce a report; inspect container.log', 'request': request}
             report_path.write_text(json.dumps(report, indent=2) + '\n')
         else:
             report = json.loads(report_path.read_text())
-        exit_code = {'comparison_complete': 0, 'comparison_failed': 1, 'setup_error': 2}.get(report['status'], 2)
+        exit_code = {'compatible': 0, 'incompatible': 1, 'setup_error': 2}.get(report['status'], 2)
         if result.returncode != exit_code and report['status'] != 'setup_error':
             report.update(status='setup_error', error='container exit disagrees with report; inspect container.log')
             exit_code = 2
