@@ -494,17 +494,27 @@ internal sealed partial class RecordWrites
         // Parse every formid first, collecting ALL problems (all-or-nothing, like the edit path). Pure — outside the gate.
         var keys = new List<FormKey>(formids.Count);
         var problems = new List<string>();
+        string? firstBad = null, firstCode = null;
         var door = _host.OpenWriteFormIdDoor();
         for (int i = 0; i < formids.Count; i++)
         {
             var raw = formids[i];
-            if (string.IsNullOrWhiteSpace(raw)) { problems.Add($"formids[{i}]: empty."); continue; }
+            if (string.IsNullOrWhiteSpace(raw)) { problems.Add($"formids[{i}]: empty."); Bad(raw, null); continue; }
             try { keys.Add(door.Parse(raw)); }
-            catch (Exception ex) { problems.Add(FormIdDoor.Sentence(ex, $"formids[{i}]: ", $"formids[{i}] '{raw}': {ex.Message}. Expected 'XXXXXX:Plugin.esp'.")); }
+            catch (Exception ex) { problems.Add(FormIdDoor.Sentence(ex, $"formids[{i}]: ", $"formids[{i}] '{raw}': {ex.Message}. Expected 'XXXXXX:Plugin.esp'.")); Bad(raw, ex); }
         }
         if (problems.Count > 0)
             return WritePatchBuilder.RemovalOutcome.Fail(
-                $"refused — {problems.Count} of {formids.Count} formid(s) malformed; NOTHING removed:\n  - " + string.Join("\n  - ", problems));
+                $"refused — {problems.Count} of {formids.Count} formid(s) malformed; NOTHING removed:\n  - " + string.Join("\n  - ", problems))
+                with { Code = firstCode, Input = firstBad };
+
+        // The first bad entry is the error's input, and its kind the code: a runtime FormID (bare or with its plugin), or malformed.
+        void Bad(string raw, Exception? ex)
+        {
+            if (firstCode is not null) return;
+            var runtime = ex is FormIdDoor.WriteRefusal || RuntimeFormId.HybridNote(raw) is not null;
+            (firstBad, firstCode) = (raw, runtime ? Results.ErrorCodes.FormidRuntimeRefused : Results.ErrorCodes.FormidMalformed);
+        }
 
         lock (_host.WriteGate)                                           // removal re-serializes the patch — same gate
         {
@@ -519,7 +529,7 @@ internal sealed partial class RecordWrites
             string outPath;
             try { outPath = ResolveOutputPath(snapshot, patchName: null, into: patch, out _, out _,
                                               noFreshRule: WriteSentences.RemoveNoFreshPatch); }
-            catch (Exception ex) { return WritePatchBuilder.RemovalOutcome.Fail(ex.Message); }
+            catch (Exception ex) { return WritePatchBuilder.RemovalOutcome.Fail(ex.Message) with { Code = Results.ErrorCodes.PatchUnresolved, Input = patch }; }
 
             return WritePatchBuilder.RemoveRecords(resolver, keys, outPath);
         }
@@ -536,7 +546,7 @@ internal sealed partial class RecordWrites
             return WritePatchBuilder.RemovalOutcome.Fail(
                 $"in-place target '{target}' is not an active plugin in the load order — name a plugin enabled in MO2, by its " +
                 "plugin filename (e.g. 'CoolWeapons.esp'). in-place removes from the file the game actually loads. Nothing was written.")
-                with { Stamp = view.Stamp };   // decided off the capture above — stamped like every post-capture outcome
+                with { Stamp = view.Stamp, Code = Results.ErrorCodes.InPlaceTargetInactive, Input = target };   // decided off the capture above — stamped like every post-capture outcome
         if (moved is not null) return WritePatchBuilder.RemovalOutcome.Fail(moved) with { Stamp = view.Stamp };
 
         // The shared in-place pre-flight, before the consent prompt, with remove's own remedy clauses.
@@ -549,7 +559,7 @@ internal sealed partial class RecordWrites
         bool already = _host.InPlaceConsent.IsAcknowledged(targetPath);
         if (!already && !acknowledge)
             return WritePatchBuilder.RemovalOutcome.NeedsAck(InPlaceHandshakeText(targetName, targetPath))
-                with { Stamp = view.Stamp };
+                with { Stamp = view.Stamp, OutputPath = targetPath };
         bool owesConsent = !already && acknowledge;
 
         // Writable-parent pre-flight — refuse rather than degrade; the swap stages a sibling temp here.
