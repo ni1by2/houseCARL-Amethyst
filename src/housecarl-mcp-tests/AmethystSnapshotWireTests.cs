@@ -221,6 +221,17 @@ public sealed class AmethystSnapshotWireTests
         }));
         Assert.True(blocked.IsError, blocked.Text);
         Assert.Contains("confirm_live_deployment_change", TypedResult.Error(blocked.Text).Text);
+        var malformed = server.Call(ToolNames.Remove, JsonSerializer.Serialize(new
+        {
+            formids = new[] { "invalid" }, in_place = "Fixture.esp", acknowledge = true,
+            confirm_amethyst_redeploy = true, confirm_live_deployment_change = true
+        }));
+        Assert.True(malformed.IsError, malformed.Text);
+        Assert.Equal(HousecarlMcp.Results.ErrorCodes.FormidMalformed, TypedResult.Error(malformed.Text).Code);
+        var failure = TypedResult.Root(malformed.Text).GetProperty("amethyst_staging");
+        Assert.Equal("aborted", failure.GetProperty("state").GetString());
+        Assert.Empty(failure.GetProperty("outputs").EnumerateArray());
+
         var prompt = server.Call(ToolNames.Remove, JsonSerializer.Serialize(new
         {
             formids = new[] { formid }, in_place = "Fixture.esp", max_chars = 5000,

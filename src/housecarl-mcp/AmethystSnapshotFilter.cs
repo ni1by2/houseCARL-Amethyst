@@ -24,16 +24,17 @@ internal static class AmethystSnapshotFilter
     {
         var name = request.Params?.Name;
         if (!OperatingSystem.IsLinux() || name is null) return await next(request, cancellationToken);
-        CallToolResult Error(string message, string code = Results.ErrorCodes.RemoveFailed)
+        var arguments = request.Params?.Arguments;
+        bool json = CallVerdict.AskedJson || Results.TypedTools.AnswersJson(name, arguments);
+        CallToolResult Error(string message, string code = Results.ErrorCodes.Refused)
             => new()
             {
                 IsError = true,
-                Content = [new TextContentBlock { Text = name == ToolNames.Remove
+                Content = [new TextContentBlock { Text = json
                     ? Results.ErrorAnswer.Render(code, message, null, null)
                     : "error: " + message }]
             };
         var write = Writes.Contains(name);
-        var arguments = request.Params?.Arguments;
         bool Names(string key) => arguments is not null && arguments.TryGetValue(key, out var value) &&
             (value.ValueKind == JsonValueKind.True || value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString()));
         // repoint_externals can mutate other existing plugins even when no target= / in_place= argument is present.
@@ -50,7 +51,7 @@ internal static class AmethystSnapshotFilter
         if (write && (!service.UsesSavedSnapshot || !TransactionRoutedRecordWrites.Contains(name) ||
             arguments is not null && new[] { "into", "in_place" }.Any(key => Names(key) && !existingDestination)))
             return Error((name == ToolNames.Remove ? service.ConfigPromptOrNull() : null) ?? LoadOrderService.SnapshotWriteRefusal,
-                service.UsesSavedSnapshot ? Results.ErrorCodes.RemoveFailed : Results.ErrorCodes.AmethystSnapshotRequired);
+                service.UsesSavedSnapshot ? Results.ErrorCodes.Refused : Results.ErrorCodes.AmethystSnapshotRequired);
 
         bool Confirmed(string key) => arguments is not null && arguments.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.True;
         // Nexus checks are explicit-ID requests, independent of profile state. UpdateStatus, by contrast,
@@ -64,7 +65,7 @@ internal static class AmethystSnapshotFilter
         {
             if (name == ToolNames.SetAmethystConnection || !service.UsesSavedSnapshot)
             {
-                var unscoped = await Invoke(next, request, cancellationToken);
+                var unscoped = await Invoke(next, request, cancellationToken, json);
                 return unscoped;
             }
             snapshot = service.CaptureSavedSnapshot();
@@ -119,7 +120,7 @@ internal static class AmethystSnapshotFilter
                     externalOutput ? "external-output" : managedAssetWrite ? "managed-output" : "owner-metadata",
                     externalRoot);
             }
-            var result = await Invoke(next, request, cancellationToken);
+            var result = await Invoke(next, request, cancellationToken, json);
             if (result.IsError == true && staging is not null) staging.FinalizeFailure(result);
             else if (staging is null) snapshot.CheckUnchanged();
             else staging.ValidateSnapshotInputs();
@@ -238,9 +239,9 @@ internal static class AmethystSnapshotFilter
 
     /// <summary>Read the body's typed verdict before deciding whether staged output can commit.</summary>
     static async ValueTask<CallToolResult> Invoke(McpRequestHandler<CallToolRequestParams, CallToolResult> next,
-        RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken)
+        RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken, bool json)
     {
-        var verdict = CallVerdict.Begin();
+        var verdict = CallVerdict.Begin(json);
         var result = await next(request, cancellationToken);
         if (verdict.Refused) result.IsError = true;
         return result;
