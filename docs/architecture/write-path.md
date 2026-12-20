@@ -731,6 +731,18 @@ The writes area is one class, `RecordWrites`, across `RecordWrites.cs`, `RecordC
   `Language` enum; the write lanes' pre-flights call
   `LocalizedStrings.RefusalFor`.
 
+## Structured removal results
+
+`housecarl_remove` returns JSON by default and accepts `format="json"`. A successful
+removal reports the affected plugin, remaining records, masters and removed rows.
+Refusals include a stable `error.code`. When the response budget cuts the rows,
+`cut` describes the limit and names the full results file if one was written.
+The budget applies to the reply after the operation.
+
+The first in-place request can return `outcome="needs_acknowledge"` and a retry
+under `next`. On Linux, the retry retains the caller's two Amethyst deployment
+confirmations. Staging and visibility are reported in `amethyst_staging`.
+
 ## Amethyst publication and mid-call changes
 
 The 2.1.0 integration checks `MidCallChange.BeforeCommit` before publication and
