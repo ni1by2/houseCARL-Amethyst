@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 2.2.3.1 Linux preview
+
+- `housecarl_remove` returns JSON with stable error codes, a consent retry and a results file when rows exceed the response limit. Amethyst rewrites still require both deployment confirmations.
+- Compatibility reports give separate results for the server, native readers and refresh regressions. The suite checks deployment journal transitions in a disposable catalog.
+- Reader mappings now drive runtime selection and Linux packaging. Transaction locking, recovery, and saved-snapshot code are split into smaller files.
+
 ## 2.2.3 Linux preview (11 December 2026)
 
 - **Inspect DDS headers, pixels and visual comparisons.** Use `housecarl_asset_status` with `project={"form":"texture"}`. To export PNGs, enable `pixels` and specify an existing external directory with `images`.
@@ -80,6 +86,12 @@ sentence saying how the reader can check it. Keep the whole entry under about fo
 what a user notices and how to check it; how it works goes in the matching `docs/architecture/` note.
 
 ## Unreleased
+
+## 2.2.3.1 Linux preview
+
+- `housecarl_remove` returns JSON with stable error codes, a consent retry and a results file when rows exceed the response limit. Amethyst rewrites still require both deployment confirmations.
+- Compatibility reports give separate results for the server, native readers and refresh regressions. The suite checks deployment journal transitions in a disposable catalog.
+- Reader mappings now drive runtime selection and Linux packaging. Transaction locking, recovery, and saved-snapshot code are split into smaller files.
 
 ## 2.1.0 — 2026-10-18
 
