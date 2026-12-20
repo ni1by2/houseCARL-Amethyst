@@ -120,13 +120,15 @@ def build(repo: Path, output: Path, native_tools: Path) -> None:
         "housecarl-mcp.runtimeconfig.json",
         "libhostfxr.so",
         "libhostpolicy.so",
-        "amethyst_filegraph.abi3.so",
-        "amethyst_filegraph_schema10.abi3.so",
-        "amethyst_filegraph_schema10_rules15.abi3.so",
-        "amethyst_filegraph_schema10_rules19.abi3.so",
         "amethyst_snapshot.py",
         "corpus.json",
     )
+    contracts = Path(__file__).resolve().parents[1] / "src/housecarl-core/amethyst-readers.json"
+    readers = json.loads(contracts.read_text(encoding="utf-8"))
+    required_server_files += tuple(reader["Filename"] for reader in readers)
+    schema_rules = {}
+    for reader in readers:
+        schema_rules.setdefault(str(reader["Schema"]), reader["Rules"])
     missing_server_files = [
         name for name in required_server_files
         if not (server / name).is_file() or (server / name).is_symlink()
@@ -168,9 +170,11 @@ def build(repo: Path, output: Path, native_tools: Path) -> None:
                           "mode": 0o755 if os.access(path, os.X_OK) else 0o644})
         manifest = {"schema": 1, "name": "houseCARL-Amethyst-Linux-x64", "version": version,
                     "transaction_journal_schema": 1, "runtime": "linux-x64-self-contained-net10-untrimmed",
-                    "python_minimum": "3.12", "native_filegraph_api": 13, "native_filegraph_schema": 9,
-                    "native_filegraph_schemas": [9, 10], "native_filegraph_rules": {"9": 13, "10": 14},
-                    "native_filegraph_contracts": [{"schema": 9, "rules": 13}, {"schema": 10, "rules": 14}, {"schema": 10, "rules": 15}, {"schema": 10, "rules": 19}],
+                    "python_minimum": "3.12", "native_filegraph_api": 13,
+                    "native_filegraph_schema": int(next(iter(schema_rules))),
+                    "native_filegraph_schemas": [int(schema) for schema in schema_rules],
+                    "native_filegraph_rules": schema_rules,
+                    "native_filegraph_contracts": [{"schema": reader["Schema"], "rules": reader["Rules"]} for reader in readers],
                     "files": files}
         (stage / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         temp_archive = output.with_suffix(output.suffix + ".tmp")

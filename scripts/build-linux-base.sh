@@ -5,14 +5,15 @@ set -euo pipefail
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 dotnet="${DOTNET:-dotnet}"
 out="$repo/dist/linux-base"
-extension="${AMETHYST_FILEGRAPH_EXTENSION:?Set AMETHYST_FILEGRAPH_EXTENSION to the tested Amethyst API-13 native module}"
-test -f "$extension"
-extension_schema10="${AMETHYST_FILEGRAPH_EXTENSION_SCHEMA10:?Set AMETHYST_FILEGRAPH_EXTENSION_SCHEMA10 to the pinned schema-10 native module}"
-test -f "$extension_schema10"
-extension_rules15="${AMETHYST_FILEGRAPH_EXTENSION_SCHEMA10_RULES15:?Set AMETHYST_FILEGRAPH_EXTENSION_SCHEMA10_RULES15 to the pinned schema-10/rules-15 module}"
-test -f "$extension_rules15"
-extension_rules19="${AMETHYST_FILEGRAPH_EXTENSION_SCHEMA10_RULES19:?Set AMETHYST_FILEGRAPH_EXTENSION_SCHEMA10_RULES19 to the pinned schema-10/rules-19 module}"
-test -f "$extension_rules19"
+readers="$(python3 - "$repo/src/housecarl-core/amethyst-readers.json" <<'PYCODE'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    for reader in json.load(stream):
+        print(reader["Schema"], reader["Variable"], reader["Filename"], sep="\t")
+PYCODE
+)"
 version="$(python3 - "$repo/plugin/.claude-plugin/plugin.json" <<'PY'
 import json
 import sys
@@ -20,12 +21,9 @@ with open(sys.argv[1], encoding="utf-8") as stream:
     print(json.load(stream)["version"])
 PY
 )"
-for native_contract in 9 10 15 19; do
-  native_input="$extension"
-  native_schema="$native_contract"
-  if [[ "$native_contract" == 10 ]]; then native_input="$extension_schema10"; fi
-  if [[ "$native_contract" == 15 ]]; then native_input="$extension_rules15"; native_schema=10; fi
-  if [[ "$native_contract" == 19 ]]; then native_input="$extension_rules19"; native_schema=10; fi
+while IFS=$'\t' read -r native_schema native_variable native_filename; do
+  native_input="${!native_variable:?Set $native_variable to the pinned Amethyst native module}"
+  test -f "$native_input"
   python3 -I - "$native_input" "$native_schema" <<'PY'
 import importlib.util
 import sys
@@ -37,7 +35,7 @@ spec.loader.exec_module(native)
 if native.api_version() != 13 or native.schema_version() != int(sys.argv[2]):
     raise SystemExit(f'Expected Amethyst native API 13 and schema {sys.argv[2]}')
 PY
-done
+done <<< "$readers"
 
 "$dotnet" clean "$repo/housecarl.sln" -c Release -m:1 -v quiet
 "$dotnet" restore "$repo/src/housecarl-generator" --disable-parallel -m:1
@@ -51,10 +49,9 @@ mkdir -p -- "$out/generated" "$out/references" "$out/server"
   --self-contained true --no-restore -p:PublishTrimmed=false -p:Version="$version" -m:1 -o "$out/server"
 rm -f -- "$out/server"/appsettings*.json
 cp -- "$out/generated/corpus.json" "$out/server/corpus.json"
-cp -- "$extension" "$out/server/amethyst_filegraph.abi3.so"
-cp -- "$extension_schema10" "$out/server/amethyst_filegraph_schema10.abi3.so"
-cp -- "$extension_rules15" "$out/server/amethyst_filegraph_schema10_rules15.abi3.so"
-cp -- "$extension_rules19" "$out/server/amethyst_filegraph_schema10_rules19.abi3.so"
+while IFS=$'\t' read -r native_schema native_variable native_filename; do
+  cp -- "${!native_variable}" "$out/server/$native_filename"
+done <<< "$readers"
 cp -- "$repo/src/housecarl-core/amethyst_snapshot.py" "$out/server/amethyst_snapshot.py"
 
 # Keep the native filegraph contract and the Python adapter pinned together. The

@@ -1,0 +1,6 @@
+[
+  {"Schema":9,"Rules":13,"ProducerRules":[13],"Variable":"AMETHYST_FILEGRAPH_EXTENSION","Filename":"amethyst_filegraph.abi3.so"},
+  {"Schema":10,"Rules":14,"ProducerRules":[14],"Variable":"AMETHYST_FILEGRAPH_EXTENSION_SCHEMA10","Filename":"amethyst_filegraph_schema10.abi3.so"},
+  {"Schema":10,"Rules":15,"ProducerRules":[15,18],"Variable":"AMETHYST_FILEGRAPH_EXTENSION_SCHEMA10_RULES15","Filename":"amethyst_filegraph_schema10_rules15.abi3.so"},
+  {"Schema":10,"Rules":19,"ProducerRules":[19],"Variable":"AMETHYST_FILEGRAPH_EXTENSION_SCHEMA10_RULES19","Filename":"amethyst_filegraph_schema10_rules19.abi3.so"}
+]
