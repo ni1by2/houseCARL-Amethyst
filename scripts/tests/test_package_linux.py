@@ -63,6 +63,8 @@ class LinuxPackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="hc-linux-pkg-test-") as raw:
             root = Path(raw)
             files = {
+                "src/housecarl-core/amethyst-readers.json":
+                    (scripts.parent / "src/housecarl-core/amethyst-readers.json").read_bytes(),
                 "dist/linux-base/server/housecarl-mcp": b"server",
                 "dist/linux-base/server/housecarl-mcp.dll": b"managed server assembly",
                 "dist/linux-base/server/housecarl-mcp.deps.json": b"dependencies",

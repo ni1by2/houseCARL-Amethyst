@@ -123,7 +123,7 @@ def build(repo: Path, output: Path, native_tools: Path) -> None:
         "amethyst_snapshot.py",
         "corpus.json",
     )
-    contracts = Path(__file__).resolve().parents[1] / "src/housecarl-core/amethyst-readers.json"
+    contracts = repo / "src/housecarl-core/amethyst-readers.json"
     readers = json.loads(contracts.read_text(encoding="utf-8"))
     required_server_files += tuple(reader["Filename"] for reader in readers)
     schema_rules = {}

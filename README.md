@@ -27,7 +27,7 @@ Source builds additionally require the .NET 10 SDK (10.0.400 or newer) and Rust/
 
 ## Install
 
-Download the archive, checksum and standalone installer from [v2.2.3 — Linux preview](https://github.com/ni1by2/houseCARL-Amethyst/releases/tag/v2.2.3.1). This is a prerelease. Follow the [Linux installation guide](https://github.com/ni1by2/houseCARL-Amethyst/blob/v2.2.3.1/docs/linux-install.md) to verify the download, install or update it, and select your Amethyst saved snapshot. Version 2.2.3.1 targets .NET 10; self-contained Linux packages bundle their runtime and do not require a system SDK or runtime installation.
+Download the archive, checksum and standalone installer from [v2.2.3.1 Linux preview](https://github.com/ni1by2/houseCARL-Amethyst/releases/tag/v2.2.3.1). This is a prerelease. Follow the [Linux installation guide](https://github.com/ni1by2/houseCARL-Amethyst/blob/v2.2.3.1/docs/linux-install.md) to verify the download, install or update it, and select your Amethyst saved snapshot. Version 2.2.3.1 targets .NET 10; self-contained Linux packages bundle their runtime and do not require a system SDK or runtime installation.
 
 Install the [runtime prerequisites](https://github.com/ni1by2/houseCARL-Amethyst/blob/v2.2.3.1/docs/linux-install.md#runtime-requirements) first. Quit Claude Code, Codex and any other host running houseCARL before installing or updating. From the directory containing all three downloads, run:
 
