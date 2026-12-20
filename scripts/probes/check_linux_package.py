@@ -33,16 +33,19 @@ def check(archive: Path, installed_prefix: Path | None = None) -> None:
             if installer.validate_installed_version(payload) != manifest:
                 raise RuntimeError("installed payload does not match the candidate archive manifest")
         schemas = manifest.get("native_filegraph_schemas", [manifest["native_filegraph_schema"]])
-        if schemas not in ([9], [9, 10]) or any(type(schema) is not int for schema in schemas):
+        if not schemas or any(type(schema) is not int for schema in schemas):
             raise ValueError("unsupported packaged Amethyst native schema list")
         contracts = manifest.get("native_filegraph_contracts", [{"schema": s, "rules": 13 if s == 9 else 14} for s in schemas])
-        if contracts not in ([{"schema": 9, "rules": 13}], [{"schema": 9, "rules": 13}, {"schema": 10, "rules": 14}],
-                             [{"schema": 9, "rules": 13}, {"schema": 10, "rules": 14}, {"schema": 10, "rules": 15}],
-                             [{"schema": 9, "rules": 13}, {"schema": 10, "rules": 14}, {"schema": 10, "rules": 15}, {"schema": 10, "rules": 19}]):
+        catalog = Path(__file__).resolve().parents[2] / "src/housecarl-core/amethyst-readers.json"
+        readers = json.loads(catalog.read_text(encoding="utf-8"))
+        known = {(reader["Schema"], reader["Rules"]): reader["Filename"] for reader in readers}
+        pairs = [(row["schema"], row["rules"]) for row in contracts]
+        if not pairs or len(set(pairs)) != len(pairs) or any(pair not in known for pair in pairs):
             raise ValueError("unsupported packaged Amethyst native contracts")
-        for contract in contracts:
-            schema, rules = contract["schema"], contract["rules"]
-            filename = "amethyst_filegraph.abi3.so" if schema == 9 else (f"amethyst_filegraph_schema10_rules{rules}.abi3.so" if rules in (15, 19) else "amethyst_filegraph_schema10.abi3.so")
+        if sorted({schema for schema, _ in pairs}) != schemas:
+            raise ValueError("packaged Amethyst schemas disagree with the native contracts")
+        for schema, rules in pairs:
+            filename = known[schema, rules]
             native_root = root / f"native-{schema}-{rules}"
             native_root.mkdir()
             native_check = subprocess.run([

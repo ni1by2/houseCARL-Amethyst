@@ -9,15 +9,6 @@ namespace HousecarlCore;
 /// <summary>Ask Amethyst's native reader for winners using a private backup of the pinned SQLite transaction.</summary>
 internal static class AmethystNativeSnapshot
 {
-    internal static (string Variable, string Filename, ulong Rules)? ReaderFor(int schema, ulong rules) => (schema, rules) switch
-    {
-        (9, 13) => ("AMETHYST_FILEGRAPH_EXTENSION", "amethyst_filegraph.abi3.so", 13),
-        (10, 14) => ("AMETHYST_FILEGRAPH_EXTENSION_SCHEMA10", "amethyst_filegraph_schema10.abi3.so", 14),
-        (10, 15 or 18) => ("AMETHYST_FILEGRAPH_EXTENSION_SCHEMA10_RULES15", "amethyst_filegraph_schema10_rules15.abi3.so", 15),
-        (10, 19) => ("AMETHYST_FILEGRAPH_EXTENSION_SCHEMA10_RULES19", "amethyst_filegraph_schema10_rules19.abi3.so", 19),
-        _ => null,
-    };
-
     /// <summary>Read all native winner pages; producer initialization and cache writes affect only the disposable copy.</summary>
     /// <param name="database">Existing read-only catalog connection inside the capture transaction.</param>
     /// <param name="profile">Canonical identity stored in the captured profile intent.</param>
@@ -28,7 +19,7 @@ internal static class AmethystNativeSnapshot
     internal static bool Read(SqliteConnection database, string profile, long generation, ulong inventory, int schemaVersion, ulong rulesRevision, string deployMode,
         Action<JsonElement> accept, bool? deploymentOverride = null)
     {
-        var reader = ReaderFor(schemaVersion, rulesRevision)
+        var reader = AmethystReaderContracts.Find(schemaVersion, rulesRevision)
             ?? throw new InvalidOperationException("unsupported Amethyst native snapshot schema/rules contract");
         var extension = Environment.GetEnvironmentVariable(reader.Variable)
             ?? Path.Combine(AppContext.BaseDirectory, reader.Filename);
