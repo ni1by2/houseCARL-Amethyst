@@ -24,6 +24,14 @@ internal static class AmethystSnapshotFilter
     {
         var name = request.Params?.Name;
         if (!OperatingSystem.IsLinux() || name is null) return await next(request, cancellationToken);
+        CallToolResult Error(string message, string code = Results.ErrorCodes.RemoveFailed)
+            => new()
+            {
+                IsError = true,
+                Content = [new TextContentBlock { Text = name == ToolNames.Remove
+                    ? Results.ErrorAnswer.Render(code, message, null, null)
+                    : "error: " + message }]
+            };
         var write = Writes.Contains(name);
         var arguments = request.Params?.Arguments;
         bool Names(string key) => arguments is not null && arguments.TryGetValue(key, out var value) &&
@@ -41,7 +49,8 @@ internal static class AmethystSnapshotFilter
                 : "Rewriting an existing plugin or compacting with external repointing requires both confirm_amethyst_redeploy=true and confirm_live_deployment_change=true on this call; a rewritten plugin may be visible to the game immediately.");
         if (write && (!service.UsesSavedSnapshot || !TransactionRoutedRecordWrites.Contains(name) ||
             arguments is not null && new[] { "into", "in_place" }.Any(key => Names(key) && !existingDestination)))
-            return Error(LoadOrderService.SnapshotWriteRefusal);
+            return Error((name == ToolNames.Remove ? service.ConfigPromptOrNull() : null) ?? LoadOrderService.SnapshotWriteRefusal,
+                service.UsesSavedSnapshot ? Results.ErrorCodes.RemoveFailed : Results.ErrorCodes.AmethystSnapshotRequired);
 
         bool Confirmed(string key) => arguments is not null && arguments.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.True;
         // Nexus checks are explicit-ID requests, independent of profile state. UpdateStatus, by contrast,
@@ -263,5 +272,4 @@ internal static class AmethystSnapshotFilter
     }
 
     /// <summary>Return a named MCP tool error, rather than a silently empty or successful result.</summary>
-    static CallToolResult Error(string message) => new() { IsError = true, Content = [new TextContentBlock { Text = "error: " + message }] };
 }

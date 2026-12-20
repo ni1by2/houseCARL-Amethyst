@@ -102,7 +102,7 @@ public sealed class TypedAnswerTests : IDisposable
     {
         var (text, refused) = Answer(() => InPlace(site, W.ReplacerName));
         Assert.False(refused, text);
-        Assert.Contains(prompt, text);
+        Assert.Contains(prompt, site == "remove" ? TypedResult.Note(TypedResult.Root(text), "in_place_consent") : text);
     }
 
     /// <summary>Each in-place write site refuses a write that failed.</summary>
@@ -115,7 +115,8 @@ public sealed class TypedAnswerTests : IDisposable
     {
         var (text, refused) = Answer(() => InPlace(site, "NotInTheOrder.esp"));
         Assert.True(refused, text);
-        Assert.Contains("NotInTheOrder.esp", text);
+        if (site == "remove") Assert.Equal("NotInTheOrder.esp", TypedResult.Error(text).Input);
+        else Assert.Contains("NotInTheOrder.esp", text);
     }
 
     /// <summary>check is refused on its whole-call error and served on a sweep that ran.</summary>
@@ -238,7 +239,7 @@ public sealed class TypedAnswerWireTests(ServerFixture s)
     public void ABodyRefusalReachesTheClientAsIsError()
     {
         using var fixture = new AmethystWireFixture();
-        var r = fixture.Server.Call(ToolNames.Remove, """{"format":"xml"}""");
+        var r = fixture.Server.Call(ToolNames.Apply, """{"format":"xml"}""");
         Assert.True(r.IsError, r.Describe());
         Assert.Contains("error: format='xml' is not recognized", r.Text);
     }

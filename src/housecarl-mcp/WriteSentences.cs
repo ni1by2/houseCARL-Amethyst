@@ -68,6 +68,8 @@ internal static class WriteSentences
         "own leading bytes with an all-zero tail; values not compared)\n";
 
     internal static string InPlaceModFolder(string modFolder) => ManagerPresentation.ExistingPluginFolder(modFolder);
+    [MustState("already active", "re-sort only if a winner changed")]
+    internal const string ModFolderAlreadyActive = "already active in your load order; re-sort only if a winner changed";
 
     /// <summary>A rider folder's "enable it in MO2 to use {what}" clause, from its modlist.txt standing; an enabled folder owes no enable.</summary>
     internal static string EnableToUse(ModFolderState state, string what) => ModListStanding.EnableFor(state) switch

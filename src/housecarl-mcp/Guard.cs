@@ -11,26 +11,29 @@ internal static class Guard
     public static string Tool(string tool, Func<ToolCall, ToolAnswer> body, CancellationToken ct = default)
     {
         using var call = new ToolCall();
-        try { var answer = body(call); return Render(call, Changed(call) ?? answer); }
+        try { var answer = body(call); return Render(tool, call, Changed(call) ?? answer); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) { return Render(call, Caught(tool, call, ex)); }
+        catch (Exception ex) { return Render(tool, call, Caught(tool, call, ex)); }
     }
 
     /// <summary>The async twin, for tool bodies that await.</summary>
     public static async Task<string> Tool(string tool, Func<ToolCall, Task<ToolAnswer>> body, CancellationToken ct = default)
     {
         using var call = new ToolCall();
-        try { var answer = await body(call); return Render(call, Changed(call) ?? answer); }
+        try { var answer = await body(call); return Render(tool, call, Changed(call) ?? answer); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) { return Render(call, Caught(tool, call, ex)); }
+        catch (Exception ex) { return Render(tool, call, Caught(tool, call, ex)); }
     }
 
-    /// <summary>The one render: the answer's text led by the order's note when the call read an order that carries one, and a refusal marked on the call's result.</summary>
-    static string Render(ToolCall call, ToolAnswer answer)
+    /// <summary>The one render: the answer's text led by the order's note when the call read an order that carries one
+    /// (a typed answer and a JSON error carry it in <c>notes</c>, before any cut), and a refusal marked on the call's result.</summary>
+    static string Render(string tool, ToolCall call, ToolAnswer answer)
     {
         if (answer.Refused) CallVerdict.MarkRefused();
-        var text = answer.Render();
-        return call.Owns && call.Context.Build?.OrderNote is { } note ? Lead(text, note) : text;
+        var note = call.Owns ? call.Context.Build?.OrderNote : null;
+        var lead = note is null ? [] : new[] { Results.Sentences.OrderNote.Note(("text", note)) };
+        var (text, led) = answer.Render(Results.TypedTools.AnswersJson(tool) || CallVerdict.AskedJson, lead);
+        return note is not null && !led ? Lead(text, note) : text;
     }
 
     /// <summary><paramref name="note"/> ahead of <paramref name="text"/>: its first line, or a JSON object's first member.</summary>
@@ -43,21 +46,26 @@ internal static class Guard
         return led.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = JsonTextEncoder.Encoder });
     }
 
-    /// <summary>The Guard's own refusals, each text on every transport.</summary>
+    /// <summary>The Guard's own refusals: text on a text call of an unmoved tool, else the coded error.</summary>
     static ToolAnswer Caught(string tool, ToolCall call, Exception ex) => Changed(call) ?? ex switch
     {
-        // a profile file locked by MO2 mid-re-sort, a game language houseCARL cannot read, and a configured explicit
-        // root that is not a folder are named refusals, not internal failures
-        ProfileUnreadableException or GameLanguageRefusedException or ExplicitRootRefusedException or AmbiguousBethesdaPathException
-            => ToolAnswer.Refusal(Wire.RefusalPrefix + ex.Message),
-        ModsFolderUnreadableException => ToolAnswer.Refusal(Wire.RefusalPrefix + ex.Message + " " + ToolNames.LoadOrderStatus + " still answers, to show what was read."),
-        _ => ToolAnswer.Refusal(Named(tool, ex)),
+        // a profile file locked by MO2 mid-re-sort, a file another program holds open, a game language houseCARL cannot
+        // read, and a configured explicit root that is not a folder are named refusals, not internal failures
+        ProfileUnreadableException => ToolAnswer.Refusal(Wire.RefusalPrefix + ex.Message, Results.ErrorCodes.ProfileUnreadable),
+        AmbiguousBethesdaPathException => ToolAnswer.Refusal(Wire.RefusalPrefix + ex.Message, "ambiguous_bethesda_path"),
+        FileHeldOpenException => ToolAnswer.Refusal(Wire.RefusalPrefix + ex.Message, Results.ErrorCodes.FileHeldOpen),
+        GameLanguageRefusedException => ToolAnswer.Refusal(Wire.RefusalPrefix + ex.Message, Results.ErrorCodes.GameLanguageRefused),
+        ExplicitRootRefusedException => ToolAnswer.Refusal(Wire.RefusalPrefix + ex.Message, Results.ErrorCodes.ExplicitRootRefused),
+        ModsFolderUnreadableException => ToolAnswer.Refusal(Wire.RefusalPrefix + ex.Message + " " + ToolNames.LoadOrderStatus + " still answers, to show what was read.",
+                                                            Results.ErrorCodes.ModsFolderUnreadable),
+        _ => ToolAnswer.Refusal(Named(tool, ex), Results.ErrorCodes.InternalFailure),
     };
 
     /// <summary>The call's refusal when its record and file views split (the roots or the plugin order moved between them),
     /// or a plugin it relied on changed on disk mid-call, naming the files written if a write committed first; else null.</summary>
     static ToolAnswer? Changed(ToolCall call) =>
-        (call.Context.Refusal(call.Mark) ?? call.Mark.Settle()) is { } why ? ToolAnswer.Refusal(Wire.RefusalPrefix + why) : null;
+        (call.Context.Refusal(call.Mark) ?? call.Mark.Settle()) is { } why
+            ? ToolAnswer.Refusal(Wire.RefusalPrefix + why, Results.ErrorCodes.OrderChanged) : null;
 
     static string Named(string tool, Exception ex)
     {
@@ -106,8 +114,14 @@ internal sealed class CallVerdict
     /// <summary>True once the call's answer was a refusal.</summary>
     public bool Refused { get; private set; }
 
+    /// <summary>True when the call answers in JSON (a moved tool, or <c>format=json</c>), so its errors are the D5 envelope.</summary>
+    bool Json { get; init; }
+
     /// <summary>Open the verdict for one call; the filter reads it after the call returns.</summary>
-    public static CallVerdict Begin() => Current.Value = new CallVerdict();
+    public static CallVerdict Begin(bool json = false) => Current.Value = new CallVerdict { Json = json };
 
     internal static void MarkRefused() { if (Current.Value is { } v) v.Refused = true; }
+
+    /// <summary>Did the filter see the call ask for JSON? False outside a filter (a test calling a tool method).</summary>
+    internal static bool AskedJson => Current.Value?.Json == true;
 }

@@ -214,12 +214,27 @@ public sealed class AmethystSnapshotWireTests
         var plugin = SkyrimMod.CreateFromBinary(source, SkyrimRelease.SkyrimSE);
         var formid = plugin.Weapons.First().FormKey.ToString();
         using var server = new ServerFixture(EnvironmentFor(world, true));
-        var args = JsonSerializer.Serialize(new
+        var original = File.ReadAllBytes(source);
+        var blocked = server.Call(ToolNames.Remove, JsonSerializer.Serialize(new
         {
-            formids = new[] { formid }, in_place = "Fixture.esp", acknowledge = true,
+            formids = new[] { formid }, in_place = "Fixture.esp", acknowledge = true
+        }));
+        Assert.True(blocked.IsError, blocked.Text);
+        Assert.Contains("confirm_live_deployment_change", TypedResult.Error(blocked.Text).Text);
+        var prompt = server.Call(ToolNames.Remove, JsonSerializer.Serialize(new
+        {
+            formids = new[] { formid }, in_place = "Fixture.esp", max_chars = 5000,
             confirm_amethyst_redeploy = true, confirm_live_deployment_change = true, format = "json"
-        });
-        var result = server.Call(ToolNames.Remove, args);
+        }));
+        Assert.False(prompt.IsError, prompt.Text);
+        Assert.Equal(original, File.ReadAllBytes(source));
+        var consent = TypedResult.Served(prompt.Text);
+        Assert.Equal("needs_acknowledge", consent.GetProperty("outcome").GetString());
+        var retry = Assert.Single(TypedResult.Next(consent)).GetProperty("args");
+        Assert.True(retry.GetProperty("confirm_amethyst_redeploy").GetBoolean());
+        Assert.True(retry.GetProperty("confirm_live_deployment_change").GetBoolean());
+        Assert.Equal(5000, retry.GetProperty("max_chars").GetInt32());
+        var result = server.Call(ToolNames.Remove, retry.GetRawText());
         Assert.False(result.IsError, result.Text);
         Assert.DoesNotContain(SkyrimMod.CreateFromBinary(source, SkyrimRelease.SkyrimSE).Weapons,
             weapon => weapon.FormKey.ToString() == formid);
